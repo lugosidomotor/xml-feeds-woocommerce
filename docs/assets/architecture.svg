@@ -15,17 +15,17 @@
   <rect x="1" y="1" width="1158" height="388" rx="13" fill="none" stroke="#1E293B" stroke-width="1.5"/>
 
   <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#F1F5F9">
-    Idempotent Batch Generation &amp; Atomic Publication Pipeline
+    Idempotent Batch Generation &amp; Per-Channel Atomic Publication Pipeline (v1.1)
   </text>
 
   <!-- Stage 1: Trigger -->
   <g transform="translate(36, 76)">
     <rect width="205" height="142" rx="10" fill="#131E33" stroke="#334155" stroke-width="1.5"/>
-    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#38BDF8">1. TRIGGER</text>
+    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#38BDF8">1. TRIGGER &amp; LOCK</text>
     <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Nightly / Manual</text>
     <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; DST-safe wp_timezone()</text>
-    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Single-run atomic lock</text>
-    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Isolated runs/&lt;id&gt;/ dir</text>
+    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; SQL INSERT IGNORE + CAS lock</text>
+    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Snapshotted manifest.json</text>
   </g>
 
   <line x1="241" y1="147" x2="279" y2="147" stroke="#64748B" stroke-width="2" marker-end="url(#arrow)"/>
@@ -34,20 +34,20 @@
   <g transform="translate(285, 76)">
     <rect width="245" height="142" rx="10" fill="#131E33" stroke="#38BDF8" stroke-opacity="0.6" stroke-width="1.5"/>
     <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#38BDF8">2. ACTION SCHEDULER</text>
-    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">50 Products / Batch</text>
-    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Stable ID DESC paging</text>
-    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; GS1 GTIN + Taxonomy map</text>
-    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Writes g_0001.frag (idempotent)</text>
+    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">50 Parents / Batch</text>
+    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Snapshot ID ASC ordering</text>
+    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; GS1 GTIN + Word-boundary Tax.</text>
+    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Writes b0000.{g,f,a}.xml</text>
   </g>
 
   <!-- WebP to JPEG cache box below Stage 2 -->
   <line x1="407" y1="218" x2="407" y2="254" stroke="#38BDF8" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrowBlue)"/>
   <g transform="translate(285, 260)">
     <rect width="245" height="96" rx="10" fill="#171B36" stroke="#818CF8" stroke-opacity="0.6" stroke-width="1.5"/>
-    <text x="16" y="26" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#A5B4FC">META IMAGE CACHE</text>
+    <text x="16" y="26" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#A5B4FC">BOUNDED IMAGE CACHE</text>
     <text x="16" y="48" font-family="-apple-system, sans-serif" font-size="13" font-weight="700" fill="#E0E7FF">uploads/xml-feeds/jpg/</text>
-    <text x="16" y="68" font-family="-apple-system, sans-serif" font-size="11.5" fill="#94A3B8">Local WebP&#x2192;JPEG (GD/Imagick)</text>
-    <text x="16" y="84" font-family="-apple-system, sans-serif" font-size="11.5" fill="#94A3B8">Max 25/batch &#x2022; #FFF alpha flatten</text>
+    <text x="16" y="68" font-family="-apple-system, sans-serif" font-size="11.5" fill="#94A3B8">&lt;id&gt;-&lt;mtime&gt;-&lt;size&gt;.jpg / .fail</text>
+    <text x="16" y="84" font-family="-apple-system, sans-serif" font-size="11.5" fill="#94A3B8">Max 25/batch &#x2022; Max 10 defers</text>
   </g>
 
   <line x1="530" y1="147" x2="568" y2="147" stroke="#64748B" stroke-width="2" marker-end="url(#arrow)"/>
@@ -55,11 +55,11 @@
   <!-- Stage 3: Assemble & Validate -->
   <g transform="translate(574, 76)">
     <rect width="245" height="142" rx="10" fill="#131E33" stroke="#F59E0B" stroke-opacity="0.6" stroke-width="1.5"/>
-    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FBBF24">3. SAFETY GATES</text>
-    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Validate &amp; Guard</text>
-    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Concatenate ordered frags</text>
-    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Streaming XMLReader check</text>
-    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Abort if item count drops &gt;70%</text>
+    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FBBF24">3. PER-CHANNEL GATES</text>
+    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Validate &amp; Guard Each</text>
+    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Checked fwrite/fclose assembly</text>
+    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; XMLReader check + item count</text>
+    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Per-channel &gt;70% drop guard</text>
   </g>
 
   <line x1="819" y1="147" x2="857" y2="147" stroke="#34D399" stroke-width="2" marker-end="url(#arrowGreen)"/>
@@ -67,9 +67,9 @@
   <!-- Stage 4: Atomic Publish -->
   <g transform="translate(863, 62)">
     <rect width="261" height="294" rx="10" fill="#09221C" stroke="#34D399" stroke-opacity="0.6" stroke-width="1.5"/>
-    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#34D399">4. ATOMIC RENAME</text>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#34D399">4. INDEPENDENT RENAME</text>
     <text x="18" y="52" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#ECFDF5">Static Live XML Feeds</text>
-    <text x="18" y="72" font-family="-apple-system, sans-serif" font-size="11.5" fill="#A7F3D0">Zero PHP/DB load on crawler fetch</text>
+    <text x="18" y="72" font-family="-apple-system, sans-serif" font-size="11.5" fill="#A7F3D0">Faulty channel never blocks others</text>
 
     <!-- google.xml -->
     <rect x="16" y="92" width="229" height="54" rx="8" fill="#0D2C26" stroke="#38BDF8" stroke-opacity="0.45"/>
@@ -79,11 +79,11 @@
     <!-- facebook.xml -->
     <rect x="16" y="158" width="229" height="54" rx="8" fill="#0D2C26" stroke="#818CF8" stroke-opacity="0.5"/>
     <text x="28" y="180" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#A5B4FC">facebook.xml</text>
-    <text x="28" y="200" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">Meta Catalog (JPEG images)</text>
+    <text x="28" y="200" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">Meta Catalog (JPEG cache)</text>
 
     <!-- arukereso.xml -->
     <rect x="16" y="224" width="229" height="54" rx="8" fill="#0D2C26" stroke="#34D399" stroke-opacity="0.5"/>
     <text x="28" y="246" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#34D399">arukereso.xml</text>
-    <text x="28" y="266" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">&#xC1;rukeres&#x151; (&lt;products&gt; schema)</text>
+    <text x="28" y="266" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">&#xC1;rukeres&#x151; (&lt;products&gt;, HUF)</text>
   </g>
 </svg>
