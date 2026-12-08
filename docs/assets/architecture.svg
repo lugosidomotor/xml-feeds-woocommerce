@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 390" width="1160" height="390" role="img" aria-label="XML Feeds for WooCommerce Pipeline Architecture">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34D399"/>
+    </marker>
+  </defs>
+
+  <rect width="1160" height="390" rx="14" fill="#0B1220"/>
+  <rect x="1" y="1" width="1158" height="388" rx="13" fill="none" stroke="#1E293B" stroke-width="1.5"/>
+
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#F1F5F9">
+    Idempotent Batch Generation &amp; Atomic Publication Pipeline
+  </text>
+
+  <!-- Stage 1: Trigger -->
+  <g transform="translate(36, 76)">
+    <rect width="205" height="142" rx="10" fill="#131E33" stroke="#334155" stroke-width="1.5"/>
+    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#38BDF8">1. TRIGGER</text>
+    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Nightly / Manual</text>
+    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; DST-safe wp_timezone()</text>
+    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Single-run atomic lock</text>
+    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Isolated runs/&lt;id&gt;/ dir</text>
+  </g>
+
+  <line x1="241" y1="147" x2="279" y2="147" stroke="#64748B" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2: Action Scheduler Batching -->
+  <g transform="translate(285, 76)">
+    <rect width="245" height="142" rx="10" fill="#131E33" stroke="#38BDF8" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#38BDF8">2. ACTION SCHEDULER</text>
+    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">50 Products / Batch</text>
+    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Stable ID DESC paging</text>
+    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; GS1 GTIN + Taxonomy map</text>
+    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Writes g_0001.frag (idempotent)</text>
+  </g>
+
+  <!-- WebP to JPEG cache box below Stage 2 -->
+  <line x1="407" y1="218" x2="407" y2="254" stroke="#38BDF8" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrowBlue)"/>
+  <g transform="translate(285, 260)">
+    <rect width="245" height="96" rx="10" fill="#171B36" stroke="#818CF8" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text x="16" y="26" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#A5B4FC">META IMAGE CACHE</text>
+    <text x="16" y="48" font-family="-apple-system, sans-serif" font-size="13" font-weight="700" fill="#E0E7FF">uploads/xml-feeds/jpg/</text>
+    <text x="16" y="68" font-family="-apple-system, sans-serif" font-size="11.5" fill="#94A3B8">Local WebP&#x2192;JPEG (GD/Imagick)</text>
+    <text x="16" y="84" font-family="-apple-system, sans-serif" font-size="11.5" fill="#94A3B8">Max 25/batch &#x2022; #FFF alpha flatten</text>
+  </g>
+
+  <line x1="530" y1="147" x2="568" y2="147" stroke="#64748B" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3: Assemble & Validate -->
+  <g transform="translate(574, 76)">
+    <rect width="245" height="142" rx="10" fill="#131E33" stroke="#F59E0B" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text x="16" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FBBF24">3. SAFETY GATES</text>
+    <text x="16" y="54" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Validate &amp; Guard</text>
+    <text x="16" y="78" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Concatenate ordered frags</text>
+    <text x="16" y="98" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Streaming XMLReader check</text>
+    <text x="16" y="118" font-family="-apple-system, sans-serif" font-size="12" fill="#94A3B8">&#x2022; Abort if item count drops &gt;70%</text>
+  </g>
+
+  <line x1="819" y1="147" x2="857" y2="147" stroke="#34D399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+
+  <!-- Stage 4: Atomic Publish -->
+  <g transform="translate(863, 62)">
+    <rect width="261" height="294" rx="10" fill="#09221C" stroke="#34D399" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#34D399">4. ATOMIC RENAME</text>
+    <text x="18" y="52" font-family="-apple-system, sans-serif" font-size="15" font-weight="700" fill="#ECFDF5">Static Live XML Feeds</text>
+    <text x="18" y="72" font-family="-apple-system, sans-serif" font-size="11.5" fill="#A7F3D0">Zero PHP/DB load on crawler fetch</text>
+
+    <!-- google.xml -->
+    <rect x="16" y="92" width="229" height="54" rx="8" fill="#0D2C26" stroke="#38BDF8" stroke-opacity="0.45"/>
+    <text x="28" y="114" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#38BDF8">google.xml</text>
+    <text x="28" y="134" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">Google Merchant Center (RSS 2.0)</text>
+
+    <!-- facebook.xml -->
+    <rect x="16" y="158" width="229" height="54" rx="8" fill="#0D2C26" stroke="#818CF8" stroke-opacity="0.5"/>
+    <text x="28" y="180" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#A5B4FC">facebook.xml</text>
+    <text x="28" y="200" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">Meta Catalog (JPEG images)</text>
+
+    <!-- arukereso.xml -->
+    <rect x="16" y="224" width="229" height="54" rx="8" fill="#0D2C26" stroke="#34D399" stroke-opacity="0.5"/>
+    <text x="28" y="246" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#34D399">arukereso.xml</text>
+    <text x="28" y="266" font-family="-apple-system, sans-serif" font-size="11.5" fill="#CBD5E1">&#xC1;rukeres&#x151; (&lt;products&gt; schema)</text>
+  </g>
+</svg>
