@@ -6,13 +6,15 @@ Tested up to: 6.7
 Requires PHP: 8.0
 WC requires at least: 7.0
 WC tested up to: 11.3
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Zero-dependency WooCommerce XML feed generator for Google Merchant Center, Meta Catalog (with local WebP-to-JPEG cache), and Árukereső.
 
 == Description ==
+
+**Note:** this plugin was built for the author's own WooCommerce store (a Hungarian furniture shop); category rules, defaults and the Árukereső category mapping are tuned to that catalogue, so test thoroughly before using it elsewhere. For a custom implementation tailored to your store, get in touch via https://lugosidomotor.hu.
 
 **XML Feeds for WooCommerce** replaces bloated feed plugins with a deterministic, zero-dependency static XML generator built on WooCommerce's native Action Scheduler.
 
@@ -38,6 +40,10 @@ Zero-dependency WooCommerce XML feed generator for Google Merchant Center, Meta 
 6. Copy the generated static XML URLs into Google Merchant Center, Meta Commerce Manager, and Árukereső.
 
 == Changelog ==
+
+= 1.3.0 =
+* Default Árukereső categories: `<category>` now uses official Árukereső category paths (from Árukereső's official category tree) derived from the detected product type, e.g. Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőszék; Category Mapping still overrides. Setting to keep the shop breadcrumb instead.
+* README / readme notice: built for the author's own store; custom implementations via lugosidomotor.hu.
 
 = 1.2.0 =
 * New toggles: override every product's brand (Google & Meta), override every product's manufacturer (Árukereső), disable sale prices in every feed.

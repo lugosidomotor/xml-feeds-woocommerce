@@ -891,3 +891,325 @@ if ( ! function_exists( 'xfw_pick_label_category' ) ) {
 		return $path_names[ $idx ];
 	}
 }
+
+if ( ! function_exists( 'xfw_arukereso_category_paths' ) ) {
+	/**
+	 * Official Árukereső category paths (Department > Group > Category) for the categories this plugin emits.
+	 * Generated from Árukereső's official category tree export (2026-12); trailing comment = Árukereső category ID.
+	 */
+	function xfw_arukereso_category_paths(): array {
+		return array(
+			'Ágy, ágykeret' => 'Bútor, lakberendezés > Hálószoba bútorok > Ágy, ágykeret', // 4977 (leaf)
+			'Gyerekágy' => 'Bútor, lakberendezés > Gyerekbútorok > Gyerekágy', // 6234 (leaf)
+			'Matrac' => 'Bútor, lakberendezés > Hálószoba bútorok > Matrac', // 4976 (leaf)
+			'Matracvédő' => 'Bútor, lakberendezés > Lakástextil > Matracvédő', // 7932 (leaf)
+			'Fedőmatrac' => 'Bútor, lakberendezés > Lakástextil > Fedőmatrac', // 7941 (leaf)
+			'Ágytakaró' => 'Bútor, lakberendezés > Lakástextil > Ágytakaró', // 8439 (leaf)
+			'Takaró, pléd' => 'Bútor, lakberendezés > Lakástextil > Takaró, pléd', // 4997 (leaf)
+			'Ágyneműhuzat' => 'Bútor, lakberendezés > Lakástextil > Ágyneműhuzat', // 4987 (leaf)
+			'Éjjeliszekrény' => 'Bútor, lakberendezés > Hálószoba bútorok > Éjjeliszekrény', // 6220 (leaf)
+			'Gardróbszekrény, ruhásszekrény' => 'Bútor, lakberendezés > Hálószoba bútorok > Gardróbszekrény, ruhásszekrény', // 4965 (leaf)
+			'Hálószoba garnitúra' => 'Bútor, lakberendezés > Hálószoba bútorok > Hálószoba garnitúra', // 6224 (leaf)
+			'Hálószoba bútorok' => 'Bútor, lakberendezés > Hálószoba bútorok', // 6196 (group)
+			'Sarokgarnitúra' => 'Bútor, lakberendezés > Kárpitozott bútorok > Sarokgarnitúra', // 6214 (leaf)
+			'Ülőgarnitúra' => 'Bútor, lakberendezés > Kárpitozott bútorok > Ülőgarnitúra', // 6212 (leaf)
+			'Kanapé' => 'Bútor, lakberendezés > Kárpitozott bútorok > Kanapé', // 4973 (leaf)
+			'Fotel és ülőke' => 'Bútor, lakberendezés > Kárpitozott bútorok > Fotel és ülőke', // 6216 (leaf)
+			'Étkezőszék' => 'Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőszék', // 6791 (leaf)
+			'Bárszék' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Bárszék', // 6258 (leaf)
+			'Gyerekszék' => 'Bútor, lakberendezés > Gyerekbútorok > Gyerekszék', // 6236 (leaf)
+			'Forgófotel' => 'Irodatechnika > Irodabútorok és székek > Forgófotel', // 6252 (leaf)
+			'Irodai forgószék' => 'Irodatechnika > Irodabútorok és székek > Irodai forgószék', // 6250 (leaf)
+			'Gamer szék' => 'Irodatechnika > Irodabútorok és székek > Gamer szék', // 8226 (leaf)
+			'Bárasztal' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Bárasztal', // 8661 (leaf)
+			'Étkezőasztal' => 'Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőasztal', // 4966 (leaf)
+			'Dohányzóasztal' => 'Bútor, lakberendezés > Nappali szoba bútorok > Dohányzóasztal', // 4975 (leaf)
+			'Konzolasztal' => 'Bútor, lakberendezés > Nappali szoba bútorok > Konzolasztal', // 8304 (leaf)
+			'Gamer asztal' => 'Irodatechnika > Irodabútorok és székek > Gamer asztal', // 8406 (leaf)
+			'Íróasztal, számítógépasztal' => 'Irodatechnika > Irodabútorok és székek > Íróasztal, számítógépasztal', // 6246 (leaf)
+			'Étkezőgarnitúra' => 'Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőgarnitúra', // 6242 (leaf)
+			'TV szekrény' => 'Bútor, lakberendezés > Nappali szoba bútorok > TV szekrény', // 4233 (leaf)
+			'Vitrin' => 'Bútor, lakberendezés > Nappali szoba bútorok > Vitrin', // 4979 (leaf)
+			'Tálalószekrény' => 'Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Tálalószekrény', // 4968 (leaf)
+			'Komód' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Komód', // 4964 (leaf)
+			'Cipősszekrény' => 'Bútor, lakberendezés > Előszobabútorok > Cipősszekrény', // 4962 (leaf)
+			'Előszobafal' => 'Bútor, lakberendezés > Előszobabútorok > Előszobafal', // 6785 (leaf)
+			'Előszobabútorok' => 'Bútor, lakberendezés > Előszobabútorok', // 6202 (group)
+			'Kiegészítő és kisbútorok' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok', // 6206 (group)
+			'Álló fogas' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Álló fogas', // 6256 (leaf)
+			'Fogas, akasztó' => 'Bútor, lakberendezés > Előszobabútorok > Fogas, akasztó', // 4963 (leaf)
+			'Könyvespolc, könyvszekrény' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Könyvespolc, könyvszekrény', // 4969 (leaf)
+			'Polc' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Polc', // 4970 (leaf)
+			'Paraván' => 'Bútor, lakberendezés > Kiegészítő és kisbútorok > Paraván', // 8469 (leaf)
+			'Szőnyeg' => 'Bútor, lakberendezés > Lakástextil > Szőnyeg', // 4985 (leaf)
+			'Bútorhuzat' => 'Bútor, lakberendezés > Lakástextil > Bútorhuzat', // 6661 (leaf)
+			'Díszpárna' => 'Bútor, lakberendezés > Lakástextil > Díszpárna', // 6795 (leaf)
+			'Párna' => 'Bútor, lakberendezés > Lakástextil > Párna', // 4988 (leaf)
+			'Tükör' => 'Otthon és kert > Otthoni kellék > Tükör', // 3037 (leaf)
+			'Váza' => 'Otthon és kert > Otthoni kellék > Váza', // 5147 (leaf)
+			'Virágcserép, kaspó' => 'Otthon és kert > Kert > Virágcserép, kaspó', // 5140 (leaf)
+			'Mosdópult' => 'Otthon és kert > Fürdőszobai kiegészítő > Mosdópult', // 8487 (leaf)
+			'Fürdőszoba bútor' => 'Otthon és kert > Fürdőszobai kiegészítő > Fürdőszoba bútor', // 4625 (leaf)
+			'Mosdó, kézmosó' => 'Építkezés, felújítás > Szaniterek, csaptelepek > Mosdó, kézmosó', // 4624 (leaf)
+			'Fürdőszobai csaptelep' => 'Építkezés, felújítás > Szaniterek, csaptelepek > Fürdőszobai csaptelep', // 4567 (leaf)
+			'Fali- és mennyezeti lámpa, csillár' => 'Otthon és kert > Világítástechnika > Fali- és mennyezeti lámpa, csillár', // 6945 (leaf)
+			'Fürdőszobai lámpa' => 'Otthon és kert > Világítástechnika > Fürdőszobai lámpa', // 7387 (leaf)
+			'Kültéri lámpa' => 'Otthon és kert > Világítástechnika > Kültéri lámpa', // 6941 (leaf)
+			'Asztali lámpa' => 'Otthon és kert > Világítástechnika > Asztali lámpa', // 6943 (leaf)
+			'Állólámpa' => 'Otthon és kert > Világítástechnika > Állólámpa', // 6939 (leaf)
+			'Lámpaernyő, lámpabúra' => 'Otthon és kert > Világítástechnika > Lámpaernyő, lámpabúra', // 9661 (leaf)
+			'Kerti bútorok' => 'Bútor, lakberendezés > Kerti bútorok', // 6208 (group)
+			'Kerti szék' => 'Bútor, lakberendezés > Kerti bútorok > Kerti szék', // 7620 (leaf)
+			'Kerti asztal' => 'Bútor, lakberendezés > Kerti bútorok > Kerti asztal', // 6268 (leaf)
+			'Kerti bútor garnitúra' => 'Bútor, lakberendezés > Kerti bútorok > Kerti bútor garnitúra', // 6262 (leaf)
+			'Kerti pad' => 'Bútor, lakberendezés > Kerti bútorok > Kerti pad', // 6270 (leaf)
+			'Napozóágy' => 'Bútor, lakberendezés > Kerti bútorok > Napozóágy', // 6260 (leaf)
+			'Kerti tároló doboz' => 'Otthon és kert > Kert > Kerti tároló doboz', // 8295 (leaf)
+		);
+	}
+}
+
+if ( ! function_exists( 'xfw_arukereso_default_category' ) ) {
+	/**
+	 * Default Árukereső category for a Google taxonomy ID, refined by product name / breadcrumb where Árukereső
+	 * splits a Google category further (sofas → Kanapé / Sarokgarnitúra / Ülőgarnitúra, lamps → Asztali lámpa /
+	 * Állólámpa / Fürdőszobai lámpa / Kültéri lámpa…). Returns the official full path from
+	 * xfw_arukereso_category_paths(), or '' when there is no sensible default (caller falls back to the breadcrumb).
+	 */
+	function xfw_arukereso_default_category( string $google_id, string $product_name = '', string $breadcrumb = '' ): string {
+		$name = xfw_normalize_taxonomy_segment( $product_name );
+		$ctx  = xfw_normalize_taxonomy_segment( $product_name . ' ' . str_replace( '>', ' ', $breadcrumb ) );
+		$has  = static function ( string $re, string $subject ): bool {
+			return 1 === preg_match( '/' . $re . '/u', $subject );
+		};
+		$outdoor = $has( '(?<!\p{L})(?:kerti|kültéri|outdoor|garden)(?!\p{L})', $ctx );
+
+		switch ( $google_id ) {
+			// Bedroom & bedding.
+			case '505764':
+				$leaf = 'Ágy, ágykeret';
+				break;
+			case '6394':
+				$leaf = 'Gyerekágy';
+				break;
+			case '2696':
+				$leaf = 'Matrac';
+				break;
+			case '4452':
+				$leaf = 'Matracvédő';
+				break;
+			case '2991':
+				$leaf = 'Fedőmatrac';
+				break;
+			case '569':
+				if ( $has( 'ágynemű', $name ) ) {
+					$leaf = 'Ágyneműhuzat';
+				} elseif ( $has( '(?<!\p{L})(?:takaró|pléd)', $name ) && ! $has( 'ágytakaró', $name ) ) {
+					$leaf = 'Takaró, pléd';
+				} else {
+					$leaf = 'Ágytakaró';
+				}
+				break;
+			case '462':
+				$leaf = 'Éjjeliszekrény';
+				break;
+			case '4063':
+				$leaf = 'Gardróbszekrény, ruhásszekrény';
+				break;
+			case '6346':
+				$leaf = 'Hálószoba garnitúra';
+				break;
+			case '6360':
+				$leaf = 'Hálószoba bútorok';
+				break;
+
+			// Upholstered furniture.
+			case '460':
+				if ( $has( 'sarok', $name ) ) {
+					$leaf = 'Sarokgarnitúra';
+				} else {
+					$leaf = $has( 'garnitúr', $name ) ? 'Ülőgarnitúra' : 'Kanapé';
+				}
+				break;
+			case '500064':
+				$leaf = 'Ülőgarnitúra';
+				break;
+			case '6499':
+			case '458':
+				$leaf = 'Fotel és ülőke';
+				break;
+
+			// Chairs (generic chairs in a furniture store are dining chairs on Árukereső).
+			case '5886':
+			case '443':
+				$leaf = 'Étkezőszék';
+				break;
+			case '1463':
+				$leaf = 'Bárszék';
+				break;
+			case '559':
+				$leaf = 'Gyerekszék';
+				break;
+			case '2045':
+				$leaf = $has( 'fotel', $name ) ? 'Forgófotel' : 'Irodai forgószék';
+				break;
+			case '6800':
+				$leaf = 'Gamer szék';
+				break;
+
+			// Tables.
+			case '4355':
+			case '6392':
+				$leaf = $has( '(?<!\p{L})bár\s?asztal|bárasztal', $name ) ? 'Bárasztal' : 'Étkezőasztal';
+				break;
+			case '1395':
+			case '1549':
+				$leaf = 'Dohányzóasztal';
+				break;
+			case '1602':
+				$leaf = 'Konzolasztal';
+				break;
+			case '4191':
+				$leaf = $has( '(?<!\p{L})(?:gamer|gaming)(?!\p{L})', $name ) ? 'Gamer asztal' : 'Íróasztal, számítógépasztal';
+				break;
+			case '6347':
+				$leaf = 'Étkezőgarnitúra';
+				break;
+
+			// Storage, living room, hallway.
+			case '457':
+				$leaf = 'TV szekrény';
+				break;
+			case '448':
+				$leaf = 'Vitrin';
+				break;
+			case '447':
+				$leaf = 'Tálalószekrény';
+				break;
+			case '4195':
+				$leaf = 'Komód';
+				break;
+			case '6356':
+				if ( $has( 'cipő', $name ) ) {
+					$leaf = 'Cipősszekrény';
+				} elseif ( $has( 'előszoba\s?fal', $name ) ) {
+					$leaf = 'Előszobafal';
+				} elseif ( $has( '(?<!\p{L})előszoba', $ctx ) ) {
+					$leaf = 'Előszobabútorok';
+				} else {
+					$leaf = $has( 'könyv', $name ) ? 'Könyvespolc, könyvszekrény' : 'Komód';
+				}
+				break;
+			case '5559':
+				$leaf = 'Cipősszekrény';
+				break;
+			case '6851':
+				$leaf = 'Előszobabútorok';
+				break;
+			case '441':
+			case '6850':
+				$leaf = 'Kiegészítő és kisbútorok';
+				break;
+			case '5708':
+				$leaf = $has( '(?<!\p{L})álló', $name ) ? 'Álló fogas' : 'Fogas, akasztó';
+				break;
+			case '465':
+				$leaf = $has( 'könyv', $name ) ? 'Könyvespolc, könyvszekrény' : 'Polc';
+				break;
+			case '6372':
+				$leaf = 'Polc';
+				break;
+			case '4163':
+				$leaf = 'Paraván';
+				break;
+
+			// Textiles & decor.
+			case '598':
+				$leaf = 'Szőnyeg';
+				break;
+			case '599':
+				$leaf = 'Bútorhuzat';
+				break;
+			case '4454':
+				$leaf = 'Díszpárna';
+				break;
+			case '4453':
+				$leaf = 'Párna';
+				break;
+			case '595':
+				$leaf = 'Tükör';
+				break;
+			case '602':
+				$leaf = 'Váza';
+				break;
+			case '721':
+				$leaf = 'Virágcserép, kaspó';
+				break;
+
+			// Bathroom & plumbing.
+			case '2081':
+				$leaf = $has( 'mosdópult', $name ) ? 'Mosdópult' : 'Fürdőszoba bútor';
+				break;
+			case '2886':
+				$leaf = 'Mosdó, kézmosó';
+				break;
+			case '2032':
+				$leaf = 'Fürdőszobai csaptelep';
+				break;
+
+			// Lighting.
+			case '2249':
+			case '2524':
+			case '6073':
+			case '594':
+			case '4636':
+				if ( $outdoor ) {
+					$leaf = 'Kültéri lámpa';
+				} elseif ( $has( 'fürdőszob', $ctx ) ) {
+					$leaf = 'Fürdőszobai lámpa';
+				} elseif ( '4636' === $google_id && $has( '(?<!\p{L})asztali', $name ) ) {
+					$leaf = 'Asztali lámpa';
+				} elseif ( '4636' === $google_id && $has( 'álló', $name ) ) {
+					$leaf = 'Állólámpa';
+				} else {
+					$leaf = 'Fali- és mennyezeti lámpa, csillár';
+				}
+				break;
+			case '3185':
+				$leaf = 'Lámpaernyő, lámpabúra';
+				break;
+
+			// Outdoor furniture.
+			case '4299':
+			case '4513':
+			case '500111':
+			case '6822':
+			case '6892':
+				$leaf = 'Kerti bútorok';
+				break;
+			case '6828':
+				$leaf = 'Kerti szék';
+				break;
+			case '2684':
+				$leaf = 'Kerti asztal';
+				break;
+			case '6367':
+				$leaf = 'Kerti bútor garnitúra';
+				break;
+			case '5044':
+				$leaf = 'Kerti pad';
+				break;
+			case '4105':
+				$leaf = 'Napozóágy';
+				break;
+			case '7310':
+				$leaf = 'Kerti tároló doboz';
+				break;
+
+			default:
+				return '';
+		}
+		$paths = xfw_arukereso_category_paths();
+		return $paths[ $leaf ] ?? '';
+	}
+}
