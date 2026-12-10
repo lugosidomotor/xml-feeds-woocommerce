@@ -75,6 +75,26 @@ if ( ! function_exists( 'xfw_xml_safe' ) ) {
 	}
 }
 
+if ( ! function_exists( 'xfw_strip_shortcode_tags' ) ) {
+	/**
+	 * Remove shortcode TAGS (keeping enclosed text) without eating ordinary bracketed copy such as
+	 * "Méret [cm]" or "[2 db]". A bracketed token counts as a shortcode when it is a closing/opening tag
+	 * of a page-builder style name (contains "_" or "-", e.g. vc_row, ux_banner, et_pb_text), a known
+	 * WordPress/Flatsome layout tag (row, col, section, button, gap, tabgroup…), or carries attributes.
+	 */
+	function xfw_strip_shortcode_tags( string $txt ): string {
+		if ( false === strpos( $txt, '[' ) ) {
+			return $txt;
+		}
+		$known = 'caption|gallery|embed|audio|video|playlist|row|row_inner|col|col_inner|column|columns|section|button|gap|title|divider|tabgroup|tab|tabs|accordion|accordion-item|toggle|lightbox|block|map|share|follow|logo|dropcap|tooltip|blockquote|spacer|separator|product|products|featured_box|text_box|scroll_to';
+		// Page-builder names (with "_" or "-") and known layout tags, opening or closing, with optional attributes.
+		$txt = (string) preg_replace( '/\[\/?(?:[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+|(?:' . $known . '))(?=[\s\]\/])[^\[\]]*\]/i', ' ', $txt );
+		// Any other opening tag that carries name="value" style attributes.
+		$txt = (string) preg_replace( '/\[[a-z][a-z0-9]*\s+[a-z0-9_-]+\s*=\s*[^\[\]]*\]/i', ' ', $txt );
+		return $txt;
+	}
+}
+
 if ( ! function_exists( 'xfw_clean_text' ) ) {
 	/**
 	 * Convert HTML/shortcode product copy into clean plain text without word gluing, double entities, or UTF-8 failure.
@@ -85,7 +105,7 @@ if ( ! function_exists( 'xfw_clean_text' ) ) {
 			return '';
 		}
 		$txt = (string) preg_replace( '/<!--.*?-->/s', ' ', $txt );
-		$txt = (string) preg_replace( '/\[\/?[a-z0-9_-]+[^\]]*\]/i', ' ', $txt );
+		$txt = xfw_strip_shortcode_tags( $txt );
 		$txt = (string) preg_replace( '/<br\s*\/?>/i', ' ', $txt );
 		$txt = (string) preg_replace( '/<\/(p|div|li|tr|td|th|h[1-6])>/i', ' ', $txt );
 		$txt = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $txt ) : strip_tags( $txt );
@@ -157,91 +177,239 @@ if ( ! function_exists( 'xfw_valid_gtin' ) ) {
 	}
 }
 
-if ( ! function_exists( 'xfw_match_taxonomy_segment' ) ) {
+if ( ! function_exists( 'xfw_normalize_taxonomy_segment' ) ) {
 	/**
-	 * Match a single normalized segment (product name or category name) against verified official
-	 * Google Product Taxonomy numeric IDs using Unicode word-start boundaries.
-	 * Returns '' when no specific rule matches.
+	 * Lowercase + decode a product name / category name and turn separators into single spaces
+	 * so "TV-állvány", "Lámpák > Modern / minimál" and "Tárolók, éjjeliszekrények" match cleanly.
 	 */
-	function xfw_match_taxonomy_segment( string $segment ): string {
+	function xfw_normalize_taxonomy_segment( string $segment ): string {
 		$norm = mb_strtolower( xfw_decode_plain( $segment ), 'UTF-8' );
 		if ( '' === $norm ) {
 			return '';
 		}
-		// Normalize hyphens and slashes to spaces so "TV-szekrény" matches "tv szekrény".
-		$norm = (string) preg_replace( '/[\-\/]+/u', ' ', $norm );
-		$norm = trim( (string) preg_replace( '/\s+/u', ' ', $norm ) );
+		$norm = (string) preg_replace( '/[\-\/_|,;:()\[\]+]+/u', ' ', $norm );
+		return trim( (string) preg_replace( '/\s+/u', ' ', $norm ) );
+	}
+}
 
-		// Exclude furniture accessories/covers/hardware so they do not misclassify as full furniture items.
-		if ( preg_match( '/(?<!\p{L})(székhuzat|székpárna|kanapéhuzat|matracvédő|ágynemű|bútorszerelvény|chair cover|sofa cover|mattress protector)(?!\p{L})/u', $norm ) ) {
-			return '';
+if ( ! function_exists( 'xfw_taxonomy_rules' ) ) {
+	/**
+	 * Ordered Google Product Taxonomy rules (first match per segment wins).
+	 * Source of IDs: https://www.google.com/basepages/producttype/taxonomy-with-ids.en-US.txt
+	 *
+	 * Hungarian compounds put the head noun LAST (étkező|szék, fali|polc, fekvő|fotel, mosdó|szekrény)
+	 * and plurals lengthen the final vowel (lámpa → lámpák, garnitúra → garnitúrák, tükör → tükrök),
+	 * so Hungarian heads are anchored at the END of a word with an optional plural suffix, while
+	 * English words are anchored on both sides ("rug" must not hit "rugós", "table" not "tablet").
+	 *
+	 * Each rule: [ pattern, google_id, weak, family ].
+	 *  - weak = generic head ("szék", "asztal", "szekrény"…) that a later, more specific rule of the
+	 *    same family (e.g. leaf category "Forgó étkezőszékek") may refine.
+	 *  - google_id 'STOP' = hardware / spare parts: stop matching and use the default ID.
+	 */
+	function xfw_taxonomy_rules(): array {
+		static $rules = null;
+		if ( null !== $rules ) {
+			return $rules;
 		}
+		$b = '(?<!\p{L})'; // Word start.
+		$e = '(?!\p{L})';  // Word end.
 
-		// Evaluate lighting & decor FIRST so "asztali lámpa", "desk lamp", "bedside lamp",
-		// "kerti lámpa", and "fürdőszoba tükör" are never hijacked by table/bed/outdoor/vanity rules.
-		$rules = array(
-			// Lighting (594)
-			'/(?<!\p{L})(lámpa|csillár|falikar|világítás|lamp|chandelier|sconce)/u'            => '594',
-			// Mirrors (595) & Rugs (598)
-			'/(?<!\p{L})(tükör|mirror)/u'                                                      => '595',
-			'/(?<!\p{L})(szőnyeg|rug)/u'                                                       => '598',
-			// Plumbing / Faucets / Sinks (before generic bathroom vanity)
-			'/(?<!\p{L})(csaptelep|faucet)/u'                                                  => '2032',
-			'/(?<!\p{L})(mosdó|bathroom sink)/u'                                               => '2886',
-			'/(?<!\p{L})(vízszerelvény|plumbing)/u'                                            => '133',
-			// Outdoor furniture (4299)
-			'/(?<!\p{L})(kerti|outdoor)/u'                                                     => '4299',
-			// Sofas (460) — before beds & tables, except explicit sofa table / console table
-			'/(?<!\p{L})(konzolasztal|console table|sofa table)/u'                             => '1602',
-			'/(?<!\p{L})(kanapéágy|sarokkanapé|ülőgarnitúra|kanapé|sofa)/u'                    => '460',
-			// Nightstands (462) — before cabinets & beds
-			'/(?<!\p{L})(éjjeliszekrény|nightstand)/u'                                         => '462',
-			// Mattresses (2696) & Beds (505764) — word-start boundary stops "lágy" and "bedroom"!
-			'/(?<!\p{L})(matrac|mattress)/u'                                                   => '2696',
-			'/(?<!\p{L})(franciaágy|kontinentális ágy|gyerekágy|heverő|ágy|bed)(?!room)/u'     => '505764',
-			// Specific Chairs before generic Chairs
-			'/(?<!\p{L})(bárszék|bar stool)/u'                                                 => '1463',
-			'/(?<!\p{L})(gamer szék|gaming chair)/u'                                           => '6800',
-			'/(?<!\p{L})(irodai szék|irodai forgószék|office chair)/u'                         => '2045',
-			'/(?<!\p{L})(étkező forgószék|forgófotel)/u'                                       => '443',
-			'/(?<!\p{L})(forgószék)/u'                                                         => '2045',
-			'/(?<!\p{L})(puff|lábtartó|ottoman)/u'                                             => '458',
-			// Specific Tables before generic Chairs/Tables
-			'/(?<!\p{L})(dohányzóasztal|coffee table)/u'                                       => '1395',
-			'/(?<!\p{L})(íróasztal|desk)/u'                                                    => '4191',
-			'/(?<!\p{L})(étkezőasztal|dining table)/u'                                         => '4355',
-			// Entertainment centers / TV stands (457) before generic cabinets
-			'/(?<!\p{L})(tv állvány|tv szekrény|tv stand)/u'                                   => '457',
-			// Bathroom vanities (2081)
-			'/(?<!\p{L})(fürdőszoba|bathroom vanity)/u'                                        => '2081',
-			// Cabinets & Storage (6356) before generic shelf so "polcos komód" -> 6356
-			'/(?<!\p{L})(komód|vitrin|gardrób|cipőszekrény|szekrény|tálaló|cabinet)/u'         => '6356',
-			// Bookcases & Shelving (465)
-			'/(?<!\p{L})(könyvespolc|polc|bookcase)/u'                                         => '465',
-			// Generic Chairs (443) & Generic Tables (6392)
-			'/(?<!\p{L})(fotel|karosszék|szék|chair)/u'                                        => '443',
-			'/(?<!\p{L})(asztal|table)/u'                                                      => '6392',
+		$defs = array(
+			// Hardware, spare parts.
+			array( $b . '(?:bútorszerelvény(?:ek)?|alkatrész(?:ek)?|furniture\s+hardware)' . $e, 'STOP', false, 'stop' ),
+
+			// Covers, protectors, bedding & cushions — before the furniture they belong to.
+			array( '(?:szék|kanapé|fotel|párna|garnitúra|matrac)huzat(?:ok)?' . $e . '|' . $b . '(?:chair|sofa|couch)\s+covers?' . $e, '599', false, 'decor' ),
+			array( 'matracvédő(?:k)?' . $e . '|' . $b . 'matrac\s+védő(?:k)?' . $e . '|' . $b . 'mattress\s+protectors?' . $e, '4452', false, 'bedding' ),
+			array( '(?:fedőmatrac|matractopper)(?:ok)?' . $e . '|' . $b . '(?:mattress\s+)?toppers?' . $e, '2991', false, 'bedding' ),
+			array( $b . 'ágynemű(?:k|garnitúra|garnitúrák)?' . $e . '|(?:ágytakaró|takaró)(?:k)?' . $e . '|' . $b . '(?:bedding|bedspreads?)' . $e, '569', false, 'bedding' ),
+			array( 'díszpárn(?:a|ák)' . $e . '|' . $b . 'throw\s+pillows?' . $e, '4454', false, 'decor' ),
+			array( '(?:ülőpárn(?:a|ák)|székpárn(?:a|ák))' . $e . '|' . $b . '(?:seat|chair)\s+cushions?' . $e, '4453', false, 'decor' ),
+
+			// Lighting — before tables/beds so "asztali lámpa" or "bedside lamp" stay lighting.
+			array( '(?:lámpabúr(?:a|ák)|lámpaernyő(?:k)?)' . $e . '|' . $b . 'lamp\s?shades?' . $e, '3185', false, 'light' ),
+			array( 'csillár(?:ok)?' . $e . '|' . $b . 'chandeliers?' . $e, '2249', false, 'light' ),
+			array( $b . 'mennyezeti\s+(?:lámp(?:a|ák)|világító\p{L}*)' . $e . '|' . $b . 'plafon\p{L}*|függeszték(?:ek)?' . $e . '|függőlámp(?:a|ák)' . $e . '|' . $b . '(?:ceiling\s+lights?|pendant\s+(?:lamps?|lights?))' . $e, '2524', false, 'light' ),
+			array( $b . '(?:falikar(?:ok)?|fali\s?lámp(?:a|ák))' . $e . '|' . $b . '(?:sconces?|wall\s+(?:lamps?|lights?))' . $e, '6073', false, 'light' ),
+			array( '(?:lámpa|állólámpák)' . $e . '|' . $b . '(?:asztali|olvasó|éjjeli)\s?lámpák' . $e . '|' . $b . 'lamps?' . $e, '4636', false, 'light' ),
+			array( '(?:lámpák|lámpatest(?:ek)?|világítás)' . $e . '|' . $b . 'lighting' . $e, '594', true, 'light' ),
+
+			// Decor.
+			array( 'tük(?:ör|rök)' . $e . '|' . $b . 'mirrors?' . $e, '595', false, 'decor' ),
+			array( 'szőnyeg(?:ek)?' . $e . '|' . $b . 'rugs?' . $e, '598', false, 'decor' ),
+			array( 'váz(?:a|ák)' . $e . '|' . $b . 'vases?' . $e, '602', false, 'decor' ),
+			array( '(?:kaspó(?:k)?|virágtartó(?:k)?)' . $e . '|' . $b . '(?:planters?|flower\s?pots?)' . $e, '721', false, 'decor' ),
+			array( $b . '(?:fali|álló|asztali)\s?ór(?:a|ák)' . $e . '|' . $b . 'clocks?' . $e, '3890', false, 'decor' ),
+			array( 'fogas(?:ok)?' . $e . '|' . $b . '(?:coat|hat)\s+racks?' . $e, '5708', false, 'decor' ),
+			array( $b . 'cipő(?:s)?\s?(?:tartó|állvány|rendező|polc)(?:k|ok)?' . $e . '|' . $b . 'shoe\s+racks?' . $e, '5559', false, 'storage' ),
+			array( '(?:térelválasztó(?:k)?|paraván(?:ok)?)' . $e . '|' . $b . 'room\s+dividers?' . $e, '4163', false, 'furniture' ),
+
+			// Bathroom & plumbing — vanities (mosdószekrény, mosdópult) BEFORE sinks (mosdó).
+			array( 'csaptelep(?:ek)?' . $e . '|' . $b . 'faucets?' . $e, '2032', false, 'plumbing' ),
+			array( '(?:mosdó|mosdós|fürdőszoba)\s?(?:alsó\s?)?szekrény(?:ek)?' . $e . '|mosdópult(?:ok)?' . $e . '|fürdőszoba\s?bútor(?:ok)?' . $e . '|' . $b . 'bathroom\s+vanit(?:y|ies)' . $e, '2081', false, 'cabinet' ),
+			array( '(?:mosdó(?:k)?|kézmosó(?:k)?|mosdókagyló(?:k)?)' . $e . '|' . $b . '(?:bathroom\s+)?sinks?' . $e, '2886', false, 'plumbing' ),
+			array( $b . '(?:vízszerelvény(?:ek)?|plumbing)' . $e, '133', false, 'plumbing' ),
+
+			// Outdoor-only items and furniture sets — before the generic heads they contain.
+			array( '(?:napozóágy|nyugágy)(?:ak)?' . $e . '|' . $b . 'sun\s?loungers?' . $e, '4105', false, 'outdoor' ),
+			array( $b . '(?:kerti|kültéri)\s+(?:bútor\s?)?(?:garnitúr(?:a|ák)|szett(?:ek)?)' . $e . '|' . $b . '(?:outdoor|garden|patio)\s+(?:furniture\s+)?sets?' . $e, '6367', false, 'outdoor' ),
+			array( 'étkező\s?(?:garnitúr(?:a|ák)|szett(?:ek)?)' . $e . '|' . $b . 'dining\s+sets?' . $e, '6347', false, 'set' ),
+			array( 'hálószoba\s?(?:garnitúr(?:a|ák)|szett(?:ek)?)' . $e . '|' . $b . 'bedroom\s+sets?' . $e, '6346', false, 'set' ),
+
+			// Sofas: modular elements, sofa/console tables, then sofas (before beds: "kanapéágy").
+			array( $b . '(?:balos|jobbos|sarok|heverő|fotel|kanapé|ülő|karfás|közép|kiegészítő|záró|ívelt|íves)\s?elem(?:ek)?' . $e . '|ülőrész(?:ek)?' . $e . '|' . $b . 'sectional\s+(?:sofa\s+)?units?' . $e, '500064', false, 'sofa' ),
+			array( '(?:konzolasztal|kanapéasztal)(?:ok)?' . $e . '|' . $b . '(?:console|sofa)\s+tables?' . $e, '1602', false, 'table' ),
+			array( '(?:kanapé(?:k)?|kanapéágy(?:ak)?|(?:ülő|sarok|kanapé|kárpitos)\s?garnitúr(?:a|ák)|szóf(?:a|ák)|rekamié(?:k)?)' . $e . '|' . $b . '(?:sofas?|couch(?:es)?|sofa\s?beds?|sectionals?)' . $e, '460', false, 'sofa' ),
+
+			// Beds & mattresses ("lágy" = soft, "vágy" = desire are not beds; "matraccal" = "with mattress").
+			array( 'fotelágy(?:ak)?' . $e . '|' . $b . 'sleeper\s+chairs?' . $e, '6499', false, 'chair' ),
+			array( '(?:kiságy|babaágy)(?:ak)?' . $e . '|' . $b . 'rácsos\s+ágy(?:ak)?' . $e . '|' . $b . 'cribs?' . $e, '6394', false, 'bed' ),
+			array( '(?<![lvh])ágy(?:ak)?' . $e . '|' . $b . '(?:ágykeret(?:ek)?|heverő(?:k)?|boxspring\p{L}*)' . $e . '|' . $b . '(?:beds?|bed\s?frames?)' . $e, '505764', false, 'bed' ),
+			array( '(?:matrac(?:ok)?|ágybetét(?:ek)?)' . $e . '|' . $b . 'mattress(?:es)?' . $e, '2696', false, 'bed' ),
+
+			// Specific chairs & ottomans.
+			array( '(?:bárszék|pultszék)(?:ek)?' . $e . '|' . $b . '(?:bar|counter)\s?stools?' . $e, '1463', false, 'chair' ),
+			array( 'etetőszék(?:ek)?' . $e . '|' . $b . 'high\s?chairs?' . $e, '559', false, 'chair' ),
+			array( $b . '(?:gamer|gaming)\s?(?:szék(?:ek)?|fotel(?:ek)?|chairs?)' . $e, '6800', false, 'chair' ),
+			array( $b . 'irodai\s+\p{L}*(?:szék(?:ek)?|fotel(?:ek)?)' . $e . '|' . $b . '(?:office|desk)\s+chairs?' . $e, '2045', false, 'chair' ),
+			array( 'étkező\s?(?:forgó\s?)?szék(?:ek)?' . $e . '|' . $b . 'dining\s+chairs?' . $e, '5886', false, 'chair' ),
+			array( '(?:fotel(?:ek)?|karosszék(?:ek)?)' . $e . '|' . $b . '(?:arm\s?chairs?|recliners?|lounge\s+chairs?)' . $e, '6499', false, 'chair' ),
+			array( '(?:puff(?:ok)?|lábtartó(?:k)?|otomán(?:ok)?)' . $e . '|' . $b . '(?:ottomans?|poufs?|footstools?)' . $e, '458', false, 'ottoman' ),
+
+			// Benches.
+			array( 'étkezőpad(?:ok)?' . $e . '|' . $b . 'étkező\s+pad(?:ok)?' . $e . '|' . $b . 'dining\s+bench(?:es)?' . $e, '6850', false, 'bench' ),
+			array( '(?:előszobapad|cipőspad|tárolóspad|ülőpad)(?:ok)?' . $e . '|ülőlád(?:a|ák)' . $e . '|' . $b . '(?:előszoba|cipős|tárolós)\s+pad(?:ok)?' . $e . '|' . $b . '(?:storage|entryway)\s+bench(?:es)?' . $e, '6851', false, 'bench' ),
+			array( $b . '(?:pad(?:ok)?|bench(?:es)?)' . $e, '441', true, 'bench' ),
+
+			// Specific tables, TV stands, nightstands.
+			array( '(?:dohányzóasztal|kávézóasztal)(?:ok)?' . $e . '|' . $b . 'kávézó\s+asztal(?:ok)?' . $e . '|' . $b . 'coffee\s+tables?' . $e, '1395', false, 'table' ),
+			array( '(?:fésülködőasztal|sminkasztal)(?:ok)?' . $e . '|' . $b . 'fésülködő\s+asztal(?:ok)?' . $e . '|' . $b . '(?:dressing|vanity)\s+tables?' . $e, '6360', false, 'cabinet' ),
+			array( '(?:íróasztal|számítógépasztal)(?:ok)?' . $e . '|' . $b . '(?:gamer|gaming|számítógép(?:es)?|irodai)\s+asztal(?:ok)?' . $e . '|' . $b . 'desks?' . $e . '(?!\s+(?:organi[sz]ers?|mats?|pads?|accessor\p{L}*))', '4191', false, 'table' ),
+			array( '(?:étkezőasztal|bárasztal)(?:ok)?' . $e . '|' . $b . '(?:étkező|bár)\s+asztal(?:ok)?' . $e . '|' . $b . '(?:bővíthető|nyitható|kihúzható)(?:\s+\p{L}+){0,3}?\s+\p{L}*asztal(?:ok)?' . $e . '|' . $b . '(?:dining|kitchen|bar)\s+tables?' . $e, '4355', false, 'table' ),
+			array( $b . 'tv\s?(?:állvány(?:ok)?|szekrény(?:ek)?|asztal(?:ok)?|polc(?:ok)?|elem(?:ek)?|bútor(?:ok)?)' . $e . '|' . $b . '(?:tv\s+stands?|media\s+consoles?|entertainment\s+centers?)' . $e, '457', false, 'media' ),
+			array( 'éjjeli\s?szekrény(?:ek)?' . $e . '|' . $b . '(?:nightstands?|bedside\s+tables?)' . $e, '462', false, 'table' ),
+			array( '(?:asztalk(?:a|ák)|lerakóasztal(?:ok)?|kisasztal(?:ok)?)' . $e . '|' . $b . '(?:side|end|accent)\s+tables?' . $e, '1549', false, 'table' ),
+
+			// Cabinets & storage.
+			array( 'vitrin(?:szekrény)?(?:ek)?' . $e . '|' . $b . '(?:china|display)\s+cabinets?' . $e, '448', false, 'cabinet' ),
+			array( '(?:tálaló(?:k)?|tálalószekrény(?:ek)?)' . $e . '|' . $b . '(?:sideboards?|buffets?)' . $e, '447', false, 'cabinet' ),
+			array( '(?:gardrób(?:ok)?|gardróbszekrény(?:ek)?|ruhásszekrény(?:ek)?|ruhaszekrény(?:ek)?)' . $e . '|' . $b . '(?:wardrobes?|armoires?)' . $e, '4063', false, 'cabinet' ),
+			array( 'cipő\p{L}*szekrény(?:ek)?' . $e . '|' . $b . 'előszoba\s?(?:fal(?:ak)?|bútor(?:ok)?|szekrény(?:ek)?|panel(?:ek)?)' . $e, '6356', false, 'cabinet' ),
+			array( 'komód(?:ok)?' . $e . '|' . $b . '(?:dressers?|chests?\s+of\s+drawers)' . $e, '4195', true, 'cabinet' ),
+
+			// Shelving.
+			array( 'fali\s?polc(?:ok)?' . $e . '|' . $b . '(?:wall|floating)\s+shel(?:f|ves)' . $e, '6372', false, 'shelf' ),
+			array( '(?:polc(?:ok)?|polcrendszer(?:ek)?)' . $e . '|' . $b . '(?:bookcases?|bookshel(?:f|ves)|shel(?:f|ves)|shelving)' . $e, '465', false, 'shelf' ),
+
+			// Generic heads (weak): refined by a later specific rule of the same family.
+			array( '(?:szekrény(?:ek)?|tároló(?:k)?)' . $e . '|' . $b . '(?:cabinets?|cupboards?)' . $e, '6356', true, 'cabinet' ),
+			array( $b . 'stools?' . $e, '1463', false, 'chair' ),
+			array( 'szék(?:ek)?' . $e . '|' . $b . 'chairs?' . $e, '443', true, 'chair' ),
+			array( 'asztal(?:ok)?' . $e . '|' . $b . 'tables?' . $e, '6392', true, 'table' ),
 		);
 
-		foreach ( $rules as $pattern => $cid ) {
-			if ( 1 === preg_match( $pattern, $norm ) ) {
-				return $cid;
+		$rules = array();
+		foreach ( $defs as $def ) {
+			$rules[] = array(
+				'pattern' => '/' . $def[0] . '/u',
+				'id'      => $def[1],
+				'weak'    => (bool) $def[2],
+				'family'  => $def[3],
+			);
+		}
+		return $rules;
+	}
+}
+
+if ( ! function_exists( 'xfw_match_taxonomy_rule' ) ) {
+	/**
+	 * Return the first matching taxonomy rule for one segment (product name or one category name),
+	 * as array{id:string, weak:bool, family:string}, or null when nothing matches.
+	 */
+	function xfw_match_taxonomy_rule( string $segment ): ?array {
+		$norm = xfw_normalize_taxonomy_segment( $segment );
+		if ( '' === $norm ) {
+			return null;
+		}
+		foreach ( xfw_taxonomy_rules() as $rule ) {
+			if ( 1 === preg_match( $rule['pattern'], $norm ) ) {
+				return array(
+					'id'     => $rule['id'],
+					'weak'   => $rule['weak'],
+					'family' => $rule['family'],
+				);
 			}
 		}
+		return null;
+	}
+}
 
-		return '';
+if ( ! function_exists( 'xfw_match_taxonomy_segment' ) ) {
+	/**
+	 * Backwards-compatible wrapper: Google taxonomy ID for a single segment, or '' when nothing matches.
+	 */
+	function xfw_match_taxonomy_segment( string $segment ): string {
+		$hit = xfw_match_taxonomy_rule( $segment );
+		return ( null === $hit || 'STOP' === $hit['id'] ) ? '' : $hit['id'];
+	}
+}
+
+if ( ! function_exists( 'xfw_outdoor_taxonomy_id' ) ) {
+	/**
+	 * Map an indoor furniture ID to its Outdoor Furniture counterpart. Non-furniture IDs (lighting,
+	 * planters, decor, bathroom…) are returned unchanged.
+	 */
+	function xfw_outdoor_taxonomy_id( string $id ): string {
+		static $map = array(
+			'443'    => '6828', // Chairs -> Outdoor Chairs.
+			'5886'   => '6828',
+			'6499'   => '6828',
+			'1463'   => '6828',
+			'6800'   => '6828',
+			'2045'   => '6828',
+			'6392'   => '2684', // Tables -> Outdoor Tables.
+			'4355'   => '2684',
+			'1395'   => '2684',
+			'1549'   => '2684',
+			'1602'   => '2684',
+			'4191'   => '2684',
+			'462'    => '2684',
+			'460'    => '4513', // Sofas -> Outdoor Sofas.
+			'500064' => '500111',
+			'458'    => '6822',
+			'441'    => '5044', // Benches -> Outdoor Benches.
+			'6850'   => '5044',
+			'6851'   => '5044',
+			'505764' => '6892',
+			'6345'   => '6367',
+			'6346'   => '6367',
+			'6347'   => '6367',
+			'6356'   => '7310', // Cabinets & Storage -> Outdoor Storage Boxes.
+			'436'    => '4299',
+			'465'    => '4299',
+			'6372'   => '4299',
+			'4195'   => '4299',
+			'448'    => '4299',
+			'447'    => '4299',
+			'4063'   => '4299',
+			'457'    => '4299',
+		);
+		return $map[ $id ] ?? $id;
 	}
 }
 
 if ( ! function_exists( 'xfw_match_google_taxonomy_id' ) ) {
 	/**
-	 * Map product title + category breadcrumb to verified official Google Product Taxonomy numeric IDs.
-	 * Source: https://www.google.com/basepages/producttype/taxonomy-with-ids.en-US.txt
-	 * Evaluates product name first, then leaf category, then parent categories deepest-first so a parent
-	 * like "Asztalok és székek" never overrides a specific product title like "Tölgy étkezőasztal".
+	 * Map product title + category breadcrumb to official Google Product Taxonomy numeric IDs.
+	 *
+	 * Segments are evaluated product name → leaf category → ancestors. The first specific match wins;
+	 * a generic ("weak") match such as "ISLA forgószék" → Chairs is kept but may be refined by a later,
+	 * specific match of the same family (leaf "Forgó étkezőszékek" → Kitchen & Dining Room Chairs).
+	 * "kerti/kültéri/outdoor" anywhere moves furniture results to the Outdoor Furniture branch.
 	 */
 	function xfw_match_google_taxonomy_id( string $breadcrumb, string $product_name = '', string $default_id = '436' ): string {
-		$default_id = preg_replace( '/\D+/', '', $default_id );
+		$default_id = (string) preg_replace( '/\D+/', '', $default_id );
 		if ( '' === $default_id ) {
 			$default_id = '436';
 		}
@@ -251,33 +419,116 @@ if ( ! function_exists( 'xfw_match_google_taxonomy_id' ) ) {
 			$candidates[] = $product_name;
 		}
 		if ( '' !== trim( $breadcrumb ) ) {
-			$parts = array_reverse( array_map( 'trim', explode( '>', $breadcrumb ) ) );
-			foreach ( $parts as $part ) {
+			foreach ( array_reverse( array_map( 'trim', explode( '>', $breadcrumb ) ) ) as $part ) {
 				if ( '' !== $part ) {
 					$candidates[] = $part;
 				}
 			}
 		}
 
-		// If any category ancestor marks Outdoor Furniture (e.g. "Kerti bútorok > Székek") and product is NOT lighting,
-		// prefer 4299 Outdoor Furniture before falling back to indoor Chair/Table.
-		$bread_low = mb_strtolower( xfw_decode_plain( $breadcrumb ), 'UTF-8' );
-		$name_low  = mb_strtolower( xfw_decode_plain( $product_name ), 'UTF-8' );
-		$is_light  = ( 1 === preg_match( '/(?<!\p{L})(lámpa|csillár|falikar|világítás|lamp)/u', $name_low . ' ' . $bread_low ) );
-		if ( ! $is_light && 1 === preg_match( '/(?<!\p{L})(kerti|outdoor)/u', $name_low . ' ' . $bread_low ) ) {
-			return '4299';
-		}
-
+		$best = null;
 		foreach ( $candidates as $seg ) {
-			$matched = xfw_match_taxonomy_segment( $seg );
-			if ( '' !== $matched ) {
-				return $matched;
+			$hit = xfw_match_taxonomy_rule( $seg );
+			if ( null === $hit ) {
+				continue;
+			}
+			if ( 'STOP' === $hit['id'] ) {
+				return $default_id;
+			}
+			if ( null === $best ) {
+				$best = $hit;
+				if ( ! $hit['weak'] ) {
+					break;
+				}
+				continue;
+			}
+			if ( ! $hit['weak'] && $hit['family'] === $best['family'] ) {
+				$best = $hit;
+				break;
 			}
 		}
 
-		return $default_id;
+		$id      = null !== $best ? $best['id'] : $default_id;
+		$context = xfw_normalize_taxonomy_segment( $product_name . ' ' . str_replace( '>', ' ', $breadcrumb ) );
+		if ( 1 === preg_match( '/(?<!\p{L})(?:kerti|kültéri|outdoor|garden|patio)(?!\p{L})/u', $context ) ) {
+			$id = xfw_outdoor_taxonomy_id( $id );
+		}
+		return $id;
 	}
 }
+
+if ( ! function_exists( 'xfw_google_taxonomy_labels' ) ) {
+	/**
+	 * Labels for the Google taxonomy IDs this plugin emits or suggests (admin hints / datalist).
+	 */
+	function xfw_google_taxonomy_labels(): array {
+		return array(
+			'436'    => 'Furniture',
+			'443'    => 'Furniture > Chairs',
+			'5886'   => 'Furniture > Chairs > Kitchen & Dining Room Chairs',
+			'6499'   => 'Furniture > Chairs > Arm Chairs, Recliners & Sleeper Chairs',
+			'1463'   => 'Furniture > Chairs > Table & Bar Stools',
+			'6800'   => 'Furniture > Chairs > Gaming Chairs',
+			'559'    => 'Furniture > Baby & Toddler Furniture > High Chairs & Booster Seats',
+			'2045'   => 'Furniture > Office Furniture > Office Chairs',
+			'458'    => 'Furniture > Ottomans',
+			'460'    => 'Furniture > Sofas',
+			'500064' => 'Furniture > Sofa Accessories > Sectional Sofa Units',
+			'505764' => 'Furniture > Beds & Accessories > Beds & Bed Frames',
+			'6394'   => 'Furniture > Baby & Toddler Furniture > Cribs & Toddler Beds',
+			'2696'   => 'Furniture > Beds & Accessories > Mattresses',
+			'441'    => 'Furniture > Benches',
+			'6850'   => 'Furniture > Benches > Kitchen & Dining Benches',
+			'6851'   => 'Furniture > Benches > Storage & Entryway Benches',
+			'6392'   => 'Furniture > Tables',
+			'4355'   => 'Furniture > Tables > Kitchen & Dining Room Tables',
+			'1395'   => 'Furniture > Tables > Accent Tables > Coffee Tables',
+			'1549'   => 'Furniture > Tables > Accent Tables > End Tables',
+			'1602'   => 'Furniture > Tables > Accent Tables > Sofa Tables',
+			'462'    => 'Furniture > Tables > Nightstands',
+			'4191'   => 'Furniture > Office Furniture > Desks',
+			'457'    => 'Furniture > Entertainment Centers & TV Stands',
+			'6356'   => 'Furniture > Cabinets & Storage',
+			'4195'   => 'Furniture > Cabinets & Storage > Dressers',
+			'447'    => 'Furniture > Cabinets & Storage > Buffets & Sideboards',
+			'448'    => 'Furniture > Cabinets & Storage > China Cabinets & Hutches',
+			'4063'   => 'Furniture > Cabinets & Storage > Armoires & Wardrobes',
+			'2081'   => 'Furniture > Cabinets & Storage > Vanities > Bathroom Vanities',
+			'6360'   => 'Furniture > Cabinets & Storage > Vanities > Bedroom Vanities',
+			'465'    => 'Furniture > Shelving > Bookcases & Standing Shelves',
+			'6372'   => 'Furniture > Shelving > Wall Shelves & Ledges',
+			'6345'   => 'Furniture > Furniture Sets',
+			'6346'   => 'Furniture > Furniture Sets > Bedroom Furniture Sets',
+			'6347'   => 'Furniture > Furniture Sets > Kitchen & Dining Furniture Sets',
+			'4163'   => 'Furniture > Room Dividers',
+			'4299'   => 'Furniture > Outdoor Furniture',
+			'6367'   => 'Furniture > Outdoor Furniture > Outdoor Furniture Sets',
+			'6828'   => 'Furniture > Outdoor Furniture > Outdoor Seating > Outdoor Chairs',
+			'4513'   => 'Furniture > Outdoor Furniture > Outdoor Seating > Outdoor Sofas',
+			'4105'   => 'Furniture > Outdoor Furniture > Outdoor Seating > Sunloungers',
+			'2684'   => 'Furniture > Outdoor Furniture > Outdoor Tables',
+			'594'    => 'Home & Garden > Lighting',
+			'4636'   => 'Home & Garden > Lighting > Lamps',
+			'2249'   => 'Home & Garden > Lighting > Lighting Fixtures > Chandeliers',
+			'2524'   => 'Home & Garden > Lighting > Lighting Fixtures > Ceiling Light Fixtures',
+			'6073'   => 'Home & Garden > Lighting > Lighting Fixtures > Wall Light Fixtures',
+			'3185'   => 'Home & Garden > Lighting Accessories > Lamp Shades',
+			'595'    => 'Home & Garden > Decor > Mirrors',
+			'598'    => 'Home & Garden > Decor > Rugs',
+			'602'    => 'Home & Garden > Decor > Vases',
+			'3890'   => 'Home & Garden > Decor > Clocks',
+			'5708'   => 'Home & Garden > Decor > Coat & Hat Racks',
+			'4453'   => 'Home & Garden > Decor > Chair & Sofa Cushions',
+			'4454'   => 'Home & Garden > Decor > Throw Pillows',
+			'599'    => 'Home & Garden > Decor > Slipcovers',
+			'721'    => 'Home & Garden > Lawn & Garden > Gardening > Pots & Planters',
+			'4452'   => 'Home & Garden > Linens & Bedding > Bedding > Mattress Protectors',
+			'2886'   => 'Hardware > Plumbing > Plumbing Fixtures > Sinks > Bathroom Sinks',
+			'2032'   => 'Hardware > Plumbing > Plumbing Fixtures > Faucets',
+		);
+	}
+}
+
 
 if ( ! function_exists( 'xfw_format_price_iso' ) ) {
 	/**
@@ -427,5 +678,216 @@ if ( ! function_exists( 'xfw_convert_weight_kg' ) ) {
 			return rtrim( rtrim( number_format( $num, 2, '.', '' ), '0' ), '.' ) . ' g';
 		}
 		return rtrim( rtrim( number_format( $num, 2, '.', '' ), '0' ), '.' ) . ' kg';
+	}
+}
+
+if ( ! function_exists( 'xfw_strip_cdn_image_url' ) ) {
+	/**
+	 * Unwrap image-CDN rewrites (Optimole, Jetpack Photon / Site Accelerator) back to the origin media URL,
+	 * so feeds never depend on a third-party, cache-busted URL that changes whenever the CDN cache is purged.
+	 * Unknown URLs are returned unchanged.
+	 */
+	function xfw_strip_cdn_image_url( $url ): string {
+		$url = trim( (string) $url );
+		if ( '' === $url ) {
+			return '';
+		}
+		// Optimole: https://<key>.i.optimole.com/<params…>/<origin URL>.
+		if ( preg_match( '#^https?://[^/]+\.i\.optimole\.com/.*?/(https?://.+)$#i', $url, $m ) ) {
+			return $m[1];
+		}
+		// Jetpack Photon: https://i0.wp.com/<host>/<path>?<resize params>.
+		if ( preg_match( '#^https?://i[0-3]\.wp\.com/([^?\#]+)#i', $url, $m ) ) {
+			return 'https://' . $m[1];
+		}
+		return $url;
+	}
+}
+
+if ( ! function_exists( 'xfw_is_choice_placeholder' ) ) {
+	/**
+	 * True when an attribute value is a choice/option placeholder rather than a real product property,
+	 * e.g. "1. kategória", "Egyedi választás", "Választható színek", "fehér vagy fekete".
+	 */
+	function xfw_is_choice_placeholder( $value ): bool {
+		$v = mb_strtolower( xfw_decode_plain( $value ), 'UTF-8' );
+		if ( '' === $v ) {
+			return true;
+		}
+		return 1 === preg_match( '/(?<!\p{L})(?:kateg[oó]ri\p{L}*|v[aá]laszthat[oó]\p{L}*|v[aá]laszt[aá]s\p{L}*|egyedi|tetsz[eé]s\s+szerint\p{L}*|vagy|opci[oó]\p{L}*|choose|select|custom)(?!\p{L})/u', $v );
+	}
+}
+
+if ( ! function_exists( 'xfw_format_feed_color' ) ) {
+	/**
+	 * Normalize a color attribute for Google/Meta: up to 3 colors joined with "/" (Google spec).
+	 * WooCommerce joins multiple terms with ", " (taxonomy) or " | " (custom attributes); a longer list
+	 * means "selectable colors", not the item's color, so it is dropped instead of emitted.
+	 */
+	function xfw_format_feed_color( $raw ): string {
+		$val = xfw_decode_plain( $raw );
+		if ( '' === $val || xfw_is_choice_placeholder( $val ) ) {
+			return '';
+		}
+		$parts = preg_split( '/\s*(?:\||,|\/|;)\s*/u', $val );
+		$clean = array();
+		foreach ( (array) $parts as $p ) {
+			$p = trim( (string) $p );
+			if ( '' !== $p && ! in_array( $p, $clean, true ) ) {
+				$clean[] = $p;
+			}
+		}
+		if ( empty( $clean ) || count( $clean ) > 3 ) {
+			return '';
+		}
+		foreach ( $clean as $p ) {
+			if ( mb_strlen( $p, 'UTF-8' ) > 40 ) {
+				return '';
+			}
+		}
+		return implode( '/', $clean );
+	}
+}
+
+if ( ! function_exists( 'xfw_format_feed_attr_value' ) ) {
+	/**
+	 * Normalize a size/material attribute value: drop option placeholders and multi-choice lists
+	 * (" | " or more than 3 comma-separated alternatives), keep a single clean value.
+	 */
+	function xfw_format_feed_attr_value( $raw ): string {
+		$val = xfw_decode_plain( $raw );
+		if ( '' === $val || xfw_is_choice_placeholder( $val ) || false !== strpos( $val, '|' ) ) {
+			return '';
+		}
+		if ( count( preg_split( '/\s*,\s*/u', $val ) ) > 3 ) {
+			return '';
+		}
+		return mb_substr( $val, 0, 100, 'UTF-8' );
+	}
+}
+
+if ( ! function_exists( 'xfw_sale_effective_range' ) ) {
+	/**
+	 * Build g:sale_price_effective_date ("start/end" ISO-8601) ONLY when the sale has a real end date.
+	 * Open-ended sales return '' so the sale price stays valid instead of expiring after an invented window
+	 * (which would make Google show the regular price while the site still shows the sale price).
+	 */
+	function xfw_sale_effective_range( int $from_ts, int $to_ts, DateTimeZone $tz, int $now_ts = 0 ): string {
+		if ( $to_ts <= 0 ) {
+			return '';
+		}
+		$start_ts = $from_ts > 0 ? $from_ts : ( $now_ts > 0 ? $now_ts : time() );
+		if ( $to_ts <= $start_ts ) {
+			return '';
+		}
+		$start = ( new DateTimeImmutable( '@' . $start_ts ) )->setTimezone( $tz );
+		$end   = ( new DateTimeImmutable( '@' . $to_ts ) )->setTimezone( $tz );
+		return $start->format( 'Y-m-d\TH:i:sP' ) . '/' . $end->format( 'Y-m-d\TH:i:sP' );
+	}
+}
+
+if ( ! function_exists( 'xfw_resolve_sale_prices' ) ) {
+	/**
+	 * Decide feed price fields.
+	 * - Normal: price = regular gross, sale_price = active gross when genuinely on sale & lower after rounding.
+	 * - disable_sale = true: no sale_price anywhere; price = the CURRENT active price (sale or not).
+	 *
+	 * @return array{price:string, sale:string, has_sale:bool}
+	 */
+	function xfw_resolve_sale_prices( float $regular_gross, float $active_gross, bool $is_on_sale, bool $disable_sale, string $currency ): array {
+		$active_iso = xfw_format_price_iso( $active_gross, $currency );
+		if ( $disable_sale ) {
+			return array( 'price' => $active_iso, 'sale' => '', 'has_sale' => false );
+		}
+		$regular_iso = xfw_format_price_iso( $regular_gross, $currency );
+		if ( $is_on_sale && $regular_gross > $active_gross && $regular_iso !== $active_iso ) {
+			return array( 'price' => $regular_iso, 'sale' => $active_iso, 'has_sale' => true );
+		}
+		return array( 'price' => $active_iso, 'sale' => '', 'has_sale' => false );
+	}
+}
+
+if ( ! function_exists( 'xfw_resolve_brand_fields' ) ) {
+	/**
+	 * Resolve brand values per channel.
+	 * - override_brand: one value for EVERY product's Google & Meta g:brand (ignores real brand terms).
+	 * - override_manufacturer: one value for EVERY product's Árukereső <manufacturer>.
+	 * Without overrides: real brand term → fallback brand (Google only when use_fallback_brand_google).
+	 * An enabled override with an empty value falls back to the fallback brand, never to an empty tag.
+	 *
+	 * @return array{google:string, meta:string, manufacturer:string}
+	 */
+	function xfw_resolve_brand_fields( string $brand_real, array $settings ): array {
+		$fallback = xfw_decode_plain( (string) ( $settings['fallback_brand'] ?? '' ), 70 );
+		if ( '' === $fallback ) {
+			$fallback = 'Store';
+		}
+		$real = xfw_decode_plain( $brand_real, 70 );
+
+		$brand_ovr = '';
+		if ( ! empty( $settings['override_brand'] ) ) {
+			$brand_ovr = xfw_decode_plain( (string) ( $settings['brand_override_value'] ?? '' ), 70 );
+			if ( '' === $brand_ovr ) {
+				$brand_ovr = $fallback;
+			}
+		}
+		$man_ovr = '';
+		if ( ! empty( $settings['override_manufacturer'] ) ) {
+			$man_ovr = xfw_decode_plain( (string) ( $settings['manufacturer_override_value'] ?? '' ), 70 );
+			if ( '' === $man_ovr ) {
+				$man_ovr = $fallback;
+			}
+		}
+
+		if ( '' !== $brand_ovr ) {
+			$google = $brand_ovr;
+			$meta   = $brand_ovr;
+		} else {
+			$google = '' !== $real ? $real : ( ! empty( $settings['use_fallback_brand_google'] ) ? $fallback : '' );
+			$meta   = '' !== $real ? $real : $fallback;
+		}
+		$manufacturer = '' !== $man_ovr ? $man_ovr : ( '' !== $real ? $real : $fallback );
+
+		return array(
+			'google'       => $google,
+			'meta'         => $meta,
+			'manufacturer' => $manufacturer,
+		);
+	}
+}
+
+if ( ! function_exists( 'xfw_resolve_express' ) ) {
+	/**
+	 * Decide whether an offer is "express" (short Árukereső delivery_time, custom_label_3 = Express Stock).
+	 * Modes: category (express category slug), stock (managed stock quantity > 0),
+	 * category_and_stock (both), category_or_stock (either).
+	 */
+	function xfw_resolve_express( string $mode, bool $category_express, bool $manages_stock, $stock_qty ): bool {
+		$in_stock = $manages_stock && null !== $stock_qty && is_numeric( $stock_qty ) && (float) $stock_qty > 0;
+		switch ( $mode ) {
+			case 'stock':
+				return $in_stock;
+			case 'category_and_stock':
+				return $category_express && $in_stock;
+			case 'category_or_stock':
+				return $category_express || $in_stock;
+			default:
+				return $category_express;
+		}
+	}
+}
+
+if ( ! function_exists( 'xfw_pick_label_category' ) ) {
+	/**
+	 * Pick the category name used for custom_label_0: the given depth (1 = top level, 2 = second level…)
+	 * of the primary category path, or the deepest available level when the path is shorter.
+	 */
+	function xfw_pick_label_category( array $path_names, int $depth ): string {
+		$path_names = array_values( array_filter( array_map( 'strval', $path_names ), 'strlen' ) );
+		if ( empty( $path_names ) ) {
+			return '';
+		}
+		$idx = min( max( 1, $depth ), count( $path_names ) ) - 1;
+		return $path_names[ $idx ];
 	}
 }

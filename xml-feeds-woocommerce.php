@@ -3,7 +3,7 @@
  * Plugin Name: XML Feeds for WooCommerce
  * Plugin URI: https://github.com/lugosidomotor/xml-feeds-woocommerce
  * Description: Lightweight, zero-dependency XML product feed generator for WooCommerce (Google Merchant Center, Meta/Facebook Catalog with local WebP-to-JPEG cache, and Árukereső).
- * Version: 1.1.0
+ * Version: 1.2.0
  * Author: Dömötör Lugosi
  * Author URI: https://github.com/lugosidomotor
  * Requires at least: 6.0
@@ -24,18 +24,24 @@ require_once __DIR__ . '/includes/helpers.php';
 
 final class XFW_XML_Feeds_Plugin {
 
-	public const VERSION             = '1.1.0';
-	public const BATCH_SIZE          = 50;
-	public const MAX_WEBP_PER_BATCH  = 25;
-	public const MAX_DEFERS_PER_RUN  = 10;
-	public const MAX_GD_PIXELS       = 25000000;
-	public const LOCK_TTL_SECONDS    = 2700;
-	public const SETTINGS_OPT        = 'xfw_settings';
-	public const STATE_OPT           = 'xfw_run_state';
-	public const LOCK_OPT            = 'xfw_run_lock';
-	public const HOOK_NIGHTLY        = 'xfw_nightly_start';
-	public const HOOK_BATCH          = 'xfw_run_batch';
-	public const AS_GROUP            = 'xml-feeds-woocommerce';
+	public const VERSION              = '1.2.0';
+	public const BATCH_SIZE           = 50;
+	public const MAX_WEBP_PER_BATCH   = 25;
+	public const MAX_DEFERS_PER_BATCH = 10;
+	public const MAX_GD_PIXELS        = 25000000;
+	public const LOCK_TTL_SECONDS     = 2700;
+	public const STALL_SECONDS        = 1800;
+	public const STALE_FEED_SECONDS   = 129600; // 36 hours.
+	public const SETTINGS_OPT         = 'xfw_settings';
+	public const CATMAP_OPT           = 'xfw_category_map';
+	public const STATE_OPT            = 'xfw_run_state';
+	public const LOCK_OPT             = 'xfw_run_lock';
+	public const HOOK_NIGHTLY         = 'xfw_nightly_start';
+	public const HOOK_SECOND          = 'xfw_second_start';
+	public const HOOK_BATCH           = 'xfw_run_batch';
+	public const AS_GROUP             = 'xml-feeds-woocommerce';
+	public const CHANNELS             = array( 'google', 'facebook', 'arukereso' );
+	public const SKIP_KEYS            = array( 'skipped_stock', 'skipped_price', 'skipped_image', 'skipped_type', 'skipped_fb_webp', 'skipped_error' );
 
 	private static ?self $instance = null;
 
@@ -50,12 +56,14 @@ final class XFW_XML_Feeds_Plugin {
 		add_action( 'before_woocommerce_init', array( $this, 'declare_hpos_compatibility' ) );
 		add_action( 'init', array( $this, 'maybe_ensure_nightly_scheduled' ), 25 );
 		add_action( self::HOOK_NIGHTLY, array( $this, 'handle_nightly_hook' ) );
+		add_action( self::HOOK_SECOND, array( $this, 'handle_second_hook' ) );
 		add_action( self::HOOK_BATCH, array( $this, 'process_batch' ), 10, 2 );
 		add_action( 'admin_menu', array( $this, 'register_admin_menu' ), 60 );
 		add_action( 'admin_notices', array( $this, 'render_stale_admin_notice' ) );
 		add_action( 'admin_post_xfw_trigger_now', array( $this, 'handle_manual_trigger' ) );
 		add_action( 'admin_post_xfw_abort_run', array( $this, 'handle_abort_trigger' ) );
 		add_action( 'admin_post_xfw_save_settings', array( $this, 'handle_save_settings' ) );
+		add_action( 'admin_post_xfw_save_category_map', array( $this, 'handle_save_category_map' ) );
 	}
 
 	public function declare_hpos_compatibility(): void {
@@ -75,8 +83,10 @@ final class XFW_XML_Feeds_Plugin {
 			// Empty hook string unschedules ALL actions in the group regardless of arguments (including [run_id, idx] batches).
 			as_unschedule_all_actions( '', array(), self::AS_GROUP );
 		}
-		wp_clear_scheduled_hook( self::HOOK_NIGHTLY );
-		wp_clear_scheduled_hook( self::HOOK_BATCH );
+		// wp_unschedule_hook() removes WP-Cron events regardless of their args.
+		wp_unschedule_hook( self::HOOK_NIGHTLY );
+		wp_unschedule_hook( self::HOOK_SECOND );
+		wp_unschedule_hook( self::HOOK_BATCH );
 
 		$state = get_option( self::STATE_OPT, array() );
 		if ( is_array( $state ) && ! empty( $state['running'] ) ) {
@@ -106,15 +116,27 @@ final class XFW_XML_Feeds_Plugin {
 			'include_outofstock'        => false,
 			'use_sku_as_gtin'           => false,
 			'emit_sku_as_mpn'           => false,
-			'use_fallback_brand_google' => false,
-			'fallback_brand'            => $site_name,
-			'default_google_cat_id'     => '436',
-			'free_shipping_threshold'   => 800000,
-			'express_slugs'             => 'azonnal,expressz,raktar',
-			'express_delivery_time'     => '3 munkanap',
-			'standard_delivery_time'    => '15 munkanap',
-			'nightly_hour'              => 2,
-			'nightly_minute'            => 30,
+			'use_fallback_brand_google'    => true,
+			'fallback_brand'               => $site_name,
+			'override_brand'               => false,
+			'brand_override_value'         => '',
+			'override_manufacturer'        => false,
+			'manufacturer_override_value'  => '',
+			'disable_sale_price'           => false,
+			'strip_cdn_image_urls'         => true,
+			'default_google_cat_id'        => '436',
+			'label0_depth'                 => 2,
+			'exclude_express_from_primary' => true,
+			'free_shipping_threshold'      => 800000,
+			'express_mode'                 => 'category', // 'category' | 'stock' | 'category_and_stock' | 'category_or_stock'
+			'express_slugs'                => 'azonnal,expressz,raktar',
+			'express_delivery_time'        => '3 munkanap',
+			'standard_delivery_time'       => '15 munkanap',
+			'nightly_hour'                 => 2,
+			'nightly_minute'               => 30,
+			'second_run_enabled'           => false,
+			'second_run_hour'              => 14,
+			'second_run_minute'            => 0,
 		);
 		$saved = get_option( self::SETTINGS_OPT, array() );
 		if ( ! is_array( $saved ) ) {
@@ -127,7 +149,40 @@ final class XFW_XML_Feeds_Plugin {
 		if ( ! in_array( $merged['webp_failure_policy'], array( 'skip', 'fallback_original' ), true ) ) {
 			$merged['webp_failure_policy'] = 'skip';
 		}
+		if ( ! in_array( $merged['express_mode'], self::express_modes(), true ) ) {
+			$merged['express_mode'] = 'category';
+		}
+		$merged['label0_depth'] = max( 1, min( 4, (int) $merged['label0_depth'] ) );
 		return $merged;
+	}
+
+	public static function express_modes(): array {
+		return array( 'category', 'stock', 'category_and_stock', 'category_or_stock' );
+	}
+
+	/**
+	 * Per-category overrides keyed by product_cat term_id:
+	 *  g = Google taxonomy ID (digits), a = Árukereső category text, x = never use as primary category.
+	 */
+	public function get_category_map(): array {
+		$raw = get_option( self::CATMAP_OPT, array() );
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+		$map = array();
+		foreach ( $raw as $term_id => $row ) {
+			$term_id = (int) $term_id;
+			if ( $term_id <= 0 || ! is_array( $row ) ) {
+				continue;
+			}
+			$g = (string) preg_replace( '/\D+/', '', (string) ( $row['g'] ?? '' ) );
+			$a = xfw_decode_plain( (string) ( $row['a'] ?? '' ), 250 );
+			$x = ! empty( $row['x'] );
+			if ( '' !== $g || '' !== $a || $x ) {
+				$map[ $term_id ] = array( 'g' => $g, 'a' => $a, 'x' => $x );
+			}
+		}
+		return $map;
 	}
 
 	public function feed_dir(): string {
@@ -348,7 +403,17 @@ final class XFW_XML_Feeds_Plugin {
 			)
 		);
 		wp_cache_delete( self::LOCK_OPT, 'options' );
-		return ( false !== $updated );
+		if ( 1 === (int) $updated ) {
+			return true;
+		}
+		// 0 rows can also mean "same value written within the same second": verify ownership directly.
+		$current = (string) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1",
+				self::LOCK_OPT
+			)
+		);
+		return 0 === strpos( $current, $run_id . '|' );
 	}
 
 	private function release_lock( string $run_id ): void {
@@ -404,86 +469,148 @@ final class XFW_XML_Feeds_Plugin {
 		return '';
 	}
 
-	private function category_info( WC_Product $parent, array $settings ): array {
-		$chosen_cat       = null;
-		$chosen_ancestors = array();
-		$all_slugs        = array();
-
+	/**
+	 * Resolve the primary category path, Google taxonomy ID, Árukereső category and express flag.
+	 *
+	 * Primary category: Yoast / Rank Math primary term, otherwise the deepest assigned category, preferring
+	 * categories that have an explicit mapping. Categories flagged "never primary" in the category mapping
+	 * (or below a flagged parent) and, optionally, express/merchandising categories such as
+	 * "Azonnal elvihető bútorok" are skipped whenever the product has any other category.
+	 *
+	 * Google ID: explicit mapping on the primary category or its ancestors (then on other categories),
+	 * otherwise the Hungarian-aware regex matcher on product name + breadcrumb, otherwise the default ID.
+	 */
+	private function category_info( WC_Product $parent, array $settings, array $cat_map ): array {
 		$all_cats = wp_get_post_terms( $parent->get_id(), 'product_cat' );
-		if ( is_wp_error( $all_cats ) ) {
+		if ( is_wp_error( $all_cats ) || ! is_array( $all_cats ) ) {
 			$all_cats = array();
 		}
+
+		$all_slugs        = array();
+		$express_keywords = array_filter( array_map( 'trim', explode( ',', strtolower( (string) ( $settings['express_slugs'] ?? '' ) ) ) ) );
+		$chains           = array(); // term_id => [leaf_id, parent_id, …, root_id].
+		$excluded         = array();
 		foreach ( $all_cats as $c ) {
-			$all_slugs[] = strtolower( (string) $c->slug );
+			if ( ! ( $c instanceof WP_Term ) ) {
+				continue;
+			}
+			$all_slugs[]           = strtolower( (string) $c->slug );
+			$chains[ $c->term_id ] = array_merge( array( (int) $c->term_id ), array_map( 'intval', get_ancestors( $c->term_id, 'product_cat' ) ) );
+			// "Never primary" is inherited: flagging "Bútor kollekciók" also excludes "Bútor kollekciók > Carini".
+			$is_flagged = false;
+			foreach ( $chains[ $c->term_id ] as $tid ) {
+				if ( ! empty( $cat_map[ $tid ]['x'] ) ) {
+					$is_flagged = true;
+					break;
+				}
+			}
+			$is_merch                = ! empty( $settings['exclude_express_from_primary'] ) && xfw_slug_matches_express( array( (string) $c->slug ), $express_keywords );
+			$excluded[ $c->term_id ] = $is_flagged || $is_merch;
+		}
+		$eligible = array_filter(
+			array_keys( $chains ),
+			static function ( $tid ) use ( $excluded ): bool {
+				return empty( $excluded[ $tid ] );
+			}
+		);
+		if ( empty( $eligible ) ) {
+			$eligible = array_keys( $chains ); // Only merchandising categories: still better than nothing.
 		}
 
-		// Primary category support: Yoast SEO, then Rank Math.
+		$has_mapping = static function ( array $chain ) use ( $cat_map ): bool {
+			foreach ( $chain as $tid ) {
+				if ( isset( $cat_map[ $tid ] ) && ( '' !== $cat_map[ $tid ]['g'] || '' !== $cat_map[ $tid ]['a'] ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// 1) SEO plugin primary category (Yoast, then Rank Math), when not excluded.
 		$primary_id = 0;
 		if ( class_exists( 'WPSEO_Primary_Term' ) ) {
 			$primary    = new WPSEO_Primary_Term( 'product_cat', $parent->get_id() );
 			$primary_id = (int) $primary->get_primary_term();
 		}
 		if ( $primary_id <= 0 ) {
-			$rm_id = (int) get_post_meta( $parent->get_id(), 'rank_math_primary_product_cat', true );
-			if ( $rm_id > 0 ) {
-				$primary_id = $rm_id;
-			}
+			$primary_id = (int) get_post_meta( $parent->get_id(), 'rank_math_primary_product_cat', true );
 		}
-		if ( $primary_id > 0 ) {
-			$pterm = get_term( $primary_id, 'product_cat' );
-			if ( $pterm instanceof WP_Term && ! is_wp_error( $pterm ) ) {
-				$chosen_cat       = $pterm;
-				$chosen_ancestors = get_ancestors( $pterm->term_id, 'product_cat' );
-			}
+		$chosen_id = 0;
+		if ( $primary_id > 0 && in_array( $primary_id, $eligible, true ) ) {
+			$chosen_id = $primary_id;
 		}
 
-		if ( null === $chosen_cat && ! empty( $all_cats ) ) {
-			$max_depth = -1;
-			foreach ( $all_cats as $cat ) {
-				$ancs  = get_ancestors( $cat->term_id, 'product_cat' );
-				$depth = count( $ancs );
-				if ( $depth > $max_depth ) {
-					$max_depth        = $depth;
-					$chosen_cat       = $cat;
-					$chosen_ancestors = $ancs;
+		// 2) Otherwise: mapped categories first, then deepest; ties keep WordPress' (name) order.
+		if ( 0 === $chosen_id ) {
+			$best_score = null;
+			foreach ( $eligible as $tid ) {
+				$score = array( $has_mapping( $chains[ $tid ] ) ? 1 : 0, count( $chains[ $tid ] ) );
+				if ( null === $best_score || $score > $best_score ) {
+					$best_score = $score;
+					$chosen_id  = (int) $tid;
 				}
 			}
 		}
 
-		$path_names = array();
-		if ( $chosen_cat instanceof WP_Term ) {
-			foreach ( array_reverse( $chosen_ancestors ) as $aid ) {
-				$anc = get_term( $aid, 'product_cat' );
-				if ( $anc instanceof WP_Term && ! is_wp_error( $anc ) ) {
-					$decoded = xfw_decode_plain( $anc->name );
-					if ( '' !== $decoded ) {
-						$path_names[] = $decoded;
-					}
+		$chosen_chain = $chosen_id > 0 ? $chains[ $chosen_id ] : array();
+		$path_names   = array();
+		foreach ( array_reverse( $chosen_chain ) as $tid ) {
+			$term = get_term( $tid, 'product_cat' );
+			if ( $term instanceof WP_Term && ! is_wp_error( $term ) ) {
+				$decoded = xfw_decode_plain( $term->name );
+				if ( '' !== $decoded ) {
+					$path_names[] = $decoded;
 				}
-			}
-			$leaf_name = xfw_decode_plain( $chosen_cat->name );
-			if ( '' !== $leaf_name ) {
-				$path_names[] = $leaf_name;
 			}
 		}
 
-		$breadcrumb    = ! empty( $path_names ) ? xfw_decode_plain( implode( ' > ', $path_names ), 750 ) : 'Products';
-		$top_category  = ! empty( $path_names ) ? xfw_decode_plain( $path_names[0], 100 ) : 'Products';
-		$default_id    = preg_replace( '/\D+/', '', (string) ( $settings['default_google_cat_id'] ?? '436' ) );
-		$google_cat_id = xfw_match_google_taxonomy_id(
-			$breadcrumb,
-			xfw_decode_plain( $parent->get_name() ),
-			'' !== $default_id ? $default_id : '436'
+		// Mapping lookup order: primary chain (leaf → root), then the other eligible categories, deepest first.
+		$lookup = array( $chosen_chain );
+		$others = array_values( array_diff( $eligible, array( $chosen_id ) ) );
+		usort(
+			$others,
+			static function ( $x, $y ) use ( $chains ): int {
+				return count( $chains[ $y ] ) <=> count( $chains[ $x ] );
+			}
 		);
+		foreach ( $others as $tid ) {
+			$lookup[] = $chains[ $tid ];
+		}
+		$mapped_g = '';
+		$mapped_a = '';
+		foreach ( $lookup as $chain ) {
+			foreach ( $chain as $tid ) {
+				if ( '' === $mapped_g && ! empty( $cat_map[ $tid ]['g'] ) ) {
+					$mapped_g = (string) $cat_map[ $tid ]['g'];
+				}
+				if ( '' === $mapped_a && ! empty( $cat_map[ $tid ]['a'] ) ) {
+					$mapped_a = (string) $cat_map[ $tid ]['a'];
+				}
+			}
+			if ( '' !== $mapped_g && '' !== $mapped_a ) {
+				break;
+			}
+		}
 
-		$express_keywords = array_filter( array_map( 'trim', explode( ',', strtolower( (string) ( $settings['express_slugs'] ?? '' ) ) ) ) );
-		$is_express       = xfw_slug_matches_express( $all_slugs, $express_keywords );
+		$breadcrumb = ! empty( $path_names ) ? xfw_decode_plain( implode( ' > ', $path_names ), 750 ) : 'Products';
+		$label_cat  = ! empty( $path_names ) ? xfw_decode_plain( xfw_pick_label_category( $path_names, (int) ( $settings['label0_depth'] ?? 2 ) ), 100 ) : 'Products';
+		$default_id = (string) preg_replace( '/\D+/', '', (string) ( $settings['default_google_cat_id'] ?? '436' ) );
+		if ( '' !== $mapped_g ) {
+			$google_cat_id = $mapped_g;
+		} else {
+			$google_cat_id = xfw_match_google_taxonomy_id(
+				$breadcrumb,
+				xfw_decode_plain( $parent->get_name() ),
+				'' !== $default_id ? $default_id : '436'
+			);
+		}
 
 		return array(
-			'breadcrumb'    => $breadcrumb,
-			'top_category'  => $top_category,
-			'google_cat_id' => $google_cat_id,
-			'is_express'    => $is_express,
+			'breadcrumb'         => $breadcrumb,
+			'label_category'     => $label_cat,
+			'google_cat_id'      => $google_cat_id,
+			'arukereso_category' => '' !== $mapped_a ? $mapped_a : $breadcrumb,
+			'is_express'         => xfw_slug_matches_express( $all_slugs, $express_keywords ),
 		);
 	}
 
@@ -492,7 +619,11 @@ final class XFW_XML_Feeds_Plugin {
 	 * Uses a negative `.fail` marker cache so broken files never burn retry budgets or cause infinite defer loops.
 	 */
 	private function meta_jpeg_url( int $attachment_id, string $original_url, bool $convert_enabled, bool $allow_defer, int &$convert_budget, array &$stats ): array {
-		if ( ! $convert_enabled || '' === $original_url || ! preg_match( '/\.webp(\?.*)?$/i', $original_url ) ) {
+		$is_webp = '' !== $original_url && (
+			1 === preg_match( '/\.webp(\?.*)?$/i', $original_url )
+			|| ( $attachment_id > 0 && 'image/webp' === get_post_mime_type( $attachment_id ) )
+		);
+		if ( ! $convert_enabled || ! $is_webp ) {
 			return array( 'ok' => true, 'url' => $original_url, 'deferred' => false );
 		}
 		if ( $attachment_id <= 0 ) {
@@ -641,12 +772,17 @@ final class XFW_XML_Feeds_Plugin {
 		}
 	}
 
-	private function collect_images( WC_Product $offer, WC_Product $parent ): array {
+	private function image_url( int $attachment_id, bool $strip_cdn ): string {
+		$url = $attachment_id > 0 ? (string) wp_get_attachment_image_url( $attachment_id, 'full' ) : '';
+		return $strip_cdn ? xfw_strip_cdn_image_url( $url ) : $url;
+	}
+
+	private function collect_images( WC_Product $offer, WC_Product $parent, bool $strip_cdn ): array {
 		$main_id = (int) $offer->get_image_id();
 		if ( $main_id <= 0 ) {
 			$main_id = (int) $parent->get_image_id();
 		}
-		$main_url = $main_id > 0 ? (string) wp_get_attachment_image_url( $main_id, 'full' ) : '';
+		$main_url = $this->image_url( $main_id, $strip_cdn );
 		if ( '' === $main_url ) {
 			return array( 'main_id' => 0, 'main_url' => '', 'gallery' => array() );
 		}
@@ -660,7 +796,7 @@ final class XFW_XML_Feeds_Plugin {
 			if ( $gid <= 0 || $gid === $main_id ) {
 				continue;
 			}
-			$gurl = (string) wp_get_attachment_image_url( $gid, 'full' );
+			$gurl = $this->image_url( $gid, $strip_cdn );
 			if ( '' !== $gurl && ! isset( $seen[ $gurl ] ) ) {
 				$seen[ $gurl ] = true;
 				$gallery[]     = array( 'id' => $gid, 'url' => $gurl );
@@ -683,8 +819,15 @@ final class XFW_XML_Feeds_Plugin {
 		$material    = '';
 		$title_parts = array();
 		$ak_attrs    = array();
+		$is_var      = ( $offer instanceof WC_Product_Variation );
 
-		$attrs = ( $offer instanceof WC_Product_Variation ) ? $offer->get_variation_attributes( false ) : array();
+		$color_re = '/(?<!\p{L})(sz[ií]n|color|colour|[aá]rnyalat)/u';
+		$size_re  = '/(?<!\p{L})(m[eé]ret|fekv[oő]|size|sz[eé]less[eé]g|hossz|dimenzi)/u';
+		$mat_re   = '/(?<!\p{L})(anyag|material|sz[oö]vet|k[aá]rpit|faanyag|v[aá]z|fel[uü]let|l[aá]b anyaga)/u';
+		// "Kárpit kategória" (price group) or "Választható színek" (option list) are not product properties.
+		$option_label_re = '/(?<!\p{L})(kateg[oó]ri|v[aá]laszthat|opci[oó]|option)/u';
+
+		$attrs = $is_var ? $offer->get_variation_attributes( false ) : array();
 		foreach ( $attrs as $key => $val ) {
 			$val = trim( (string) $val );
 			if ( '' === $val ) {
@@ -709,23 +852,29 @@ final class XFW_XML_Feeds_Plugin {
 				$ak_attrs[ $attr_label ] = $display;
 			}
 
-			$label_low  = mb_strtolower( $tax_name . ' ' . $attr_label, 'UTF-8' );
-			$is_color   = ( 1 === preg_match( '/(?<!\p{L})(sz[ií]n|color|[aá]rnyalat)/u', $label_low ) );
-			$is_size    = ( 1 === preg_match( '/(?<!\p{L})(m[eé]ret|fekv[oő]|size|sz[eé]less[eé]g|hossz|dimenzi)/u', $label_low ) );
-			$is_mat     = ! $is_color && ( 1 === preg_match( '/(?<!\p{L})(anyag|material|sz[oö]vet|k[aá]rpit|faanyag|v[aá]z|fel[uü]let|l[aá]b anyaga)/u', $label_low ) );
+			$label_low = mb_strtolower( $tax_name . ' ' . $attr_label, 'UTF-8' );
+			$is_color  = ( 1 === preg_match( $color_re, $label_low ) );
+			$is_size   = ! $is_color && ( 1 === preg_match( $size_re, $label_low ) );
+			$is_mat    = ! $is_color && ! $is_size
+				&& 1 !== preg_match( '/(?<!\p{L})kateg[oó]ri/u', $label_low )
+				&& ( 1 === preg_match( $mat_re, $label_low ) );
 
 			if ( '' === $color && $is_color ) {
-				$color = $display;
+				$color = xfw_format_feed_color( $display );
 			} elseif ( '' === $size && $is_size ) {
-				$size = $display;
+				$size = xfw_format_feed_attr_value( $display );
 			} elseif ( '' === $material && $is_mat ) {
-				$material = $display;
+				$material = xfw_format_feed_attr_value( $display );
 			}
 		}
 
-		// Collect visible non-variation product attributes (also powers Árukereső <attributes> and simple products).
+		// Visible fixed (non-variation) attributes: Árukereső <attributes> + color/size/material fallback.
+		// For variations the parent's variation attributes hold the full option list ("a | b | c"), so skip them.
 		foreach ( $parent->get_attributes() as $attr ) {
 			if ( ! ( $attr instanceof WC_Product_Attribute ) || ! $attr->get_visible() ) {
+				continue;
+			}
+			if ( $is_var && $attr->get_variation() ) {
 				continue;
 			}
 			$attr_label = xfw_decode_plain( wc_attribute_label( $attr->get_name(), $parent ) );
@@ -737,19 +886,20 @@ final class XFW_XML_Feeds_Plugin {
 				$ak_attrs[ $attr_label ] = $val;
 			}
 
-			if ( ! ( $offer instanceof WC_Product_Variation ) ) {
-				$name_low = mb_strtolower( $attr->get_name() . ' ' . $attr_label, 'UTF-8' );
-				$is_color = ( 1 === preg_match( '/(?<!\p{L})(sz[ií]n|color|[aá]rnyalat)/u', $name_low ) );
-				$is_size  = ( 1 === preg_match( '/(?<!\p{L})(m[eé]ret|fekv[oő]|size)/u', $name_low ) );
-				$is_mat   = ! $is_color && ( 1 === preg_match( '/(?<!\p{L})(anyag|material|k[aá]rpit|sz[oö]vet)/u', $name_low ) );
+			$name_low = mb_strtolower( $attr->get_name() . ' ' . $attr_label, 'UTF-8' );
+			if ( 1 === preg_match( $option_label_re, $name_low ) ) {
+				continue;
+			}
+			$is_color = ( 1 === preg_match( $color_re, $name_low ) );
+			$is_size  = ! $is_color && ( 1 === preg_match( '/(?<!\p{L})(m[eé]ret|fekv[oő]|size)/u', $name_low ) );
+			$is_mat   = ! $is_color && ! $is_size && ( 1 === preg_match( '/(?<!\p{L})(anyag|material|k[aá]rpit|sz[oö]vet)/u', $name_low ) );
 
-				if ( '' === $color && $is_color ) {
-					$color = str_replace( ', ', '/', $val );
-				} elseif ( '' === $size && $is_size ) {
-					$size = $val;
-				} elseif ( '' === $material && $is_mat ) {
-					$material = $val;
-				}
+			if ( '' === $color && $is_color ) {
+				$color = xfw_format_feed_color( $val );
+			} elseif ( '' === $size && $is_size ) {
+				$size = xfw_format_feed_attr_value( $val );
+			} elseif ( '' === $material && $is_mat ) {
+				$material = xfw_format_feed_attr_value( $val );
 			}
 		}
 
@@ -765,21 +915,13 @@ final class XFW_XML_Feeds_Plugin {
 	private function extract_sale_effective_date( WC_Product $offer ): string {
 		$from = method_exists( $offer, 'get_date_on_sale_from' ) ? $offer->get_date_on_sale_from() : null;
 		$to   = method_exists( $offer, 'get_date_on_sale_to' ) ? $offer->get_date_on_sale_to() : null;
-		if ( ! ( $from instanceof WC_DateTime ) && ! ( $to instanceof WC_DateTime ) ) {
-			return '';
-		}
-		$tz = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+		$tz   = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
 		try {
-			$start = ( $from instanceof WC_DateTime )
-				? ( new DateTimeImmutable( '@' . $from->getTimestamp() ) )->setTimezone( $tz )
-				: ( new DateTimeImmutable( 'now', $tz ) );
-			$end   = ( $to instanceof WC_DateTime )
-				? ( new DateTimeImmutable( '@' . $to->getTimestamp() ) )->setTimezone( $tz )
-				: $start->modify( '+30 days' );
-			if ( $end <= $start ) {
-				return '';
-			}
-			return $start->format( 'Y-m-d\TH:i:sP' ) . '/' . $end->format( 'Y-m-d\TH:i:sP' );
+			return xfw_sale_effective_range(
+				( $from instanceof WC_DateTime ) ? $from->getTimestamp() : 0,
+				( $to instanceof WC_DateTime ) ? $to->getTimestamp() : 0,
+				$tz
+			);
 		} catch ( Exception $e ) {
 			return '';
 		}
@@ -862,16 +1004,15 @@ final class XFW_XML_Feeds_Plugin {
 			return array( 'status' => 'skip' );
 		}
 
-		$price_reg_iso  = xfw_format_price_iso( $regular_gross, $currency );
-		$price_sale_iso = xfw_format_price_iso( $active_gross, $currency );
-		$has_sale       = $offer->is_on_sale() && ( $regular_gross > $active_gross ) && ( $price_reg_iso !== $price_sale_iso );
-		if ( ! $has_sale ) {
-			$regular_gross = $active_gross;
-			$price_reg_iso = $price_sale_iso;
-		}
-		$sale_eff_date = $has_sale ? $this->extract_sale_effective_date( $offer ) : '';
+		// "Disable sale prices" setting: no g:sale_price anywhere, g:price = current active price.
+		$is_on_sale     = $offer->is_on_sale();
+		$prices         = xfw_resolve_sale_prices( $regular_gross, $active_gross, $is_on_sale, ! empty( $settings['disable_sale_price'] ), $currency );
+		$has_sale       = $prices['has_sale'];
+		$price_reg_iso  = $prices['price'];
+		$price_sale_iso = $prices['sale'];
+		$sale_eff_date  = $has_sale ? $this->extract_sale_effective_date( $offer ) : '';
 
-		$imgs = $this->collect_images( $offer, $parent );
+		$imgs = $this->collect_images( $offer, $parent, ! empty( $settings['strip_cdn_image_urls'] ) );
 		if ( '' === $imgs['main_url'] ) {
 			$stats['skipped_image']++;
 			return array( 'status' => 'skip' );
@@ -961,23 +1102,24 @@ final class XFW_XML_Feeds_Plugin {
 		$desc_fb     = xfw_clean_text( $clean_base_desc, 9500 );
 		$desc_ak     = xfw_clean_text( $clean_base_desc, 3950 );
 
-		$gtin           = $this->extract_gtin( $offer, $settings );
-		$mpn            = ! empty( $settings['emit_sku_as_mpn'] ) ? xfw_decode_plain( (string) $offer->get_sku( 'edit' ), 70 ) : '';
-		$fallback_brand = xfw_decode_plain( (string) ( $settings['fallback_brand'] ?? '' ), 70 );
-		if ( '' === $fallback_brand ) {
-			$fallback_brand = xfw_decode_plain( (string) get_bloginfo( 'name' ), 70 );
-		}
-		if ( '' === $fallback_brand ) {
-			$fallback_brand = 'Store';
-		}
+		$gtin   = $this->extract_gtin( $offer, $settings );
+		$mpn    = ! empty( $settings['emit_sku_as_mpn'] ) ? xfw_decode_plain( (string) $offer->get_sku( 'edit' ), 70 ) : '';
+		$brands = xfw_resolve_brand_fields( $brand_real, $settings );
 
 		$free_threshold = max( 0, (float) ( $settings['free_shipping_threshold'] ?? 0 ) );
 		$pay_int        = (int) round( $active_gross );
 		$net_int        = (int) round( $net_exact );
 		$price_tier     = xfw_price_tier_label( $active_gross, $free_threshold, $currency );
-		$stock_label    = $cat_info['is_express'] ? 'Express Stock' : 'Standard';
-		$sale_label     = $has_sale ? 'On Sale' : 'Regular';
-		$top_cat_label  = $cat_info['top_category'];
+		$is_express     = xfw_resolve_express(
+			(string) ( $settings['express_mode'] ?? 'category' ),
+			! empty( $cat_info['is_express'] ),
+			(bool) $offer->managing_stock(),
+			$offer->get_stock_quantity()
+		);
+		$stock_label    = $is_express ? 'Express Stock' : 'Standard';
+		// Segmentation label reflects the real WooCommerce sale state even when sale prices are not emitted.
+		$sale_label     = ( $has_sale || ( $is_on_sale && ! empty( $settings['disable_sale_price'] ) ) ) ? 'On Sale' : 'Regular';
+		$top_cat_label  = $cat_info['label_category'];
 
 		// Google backorder availability_date (+14 days in site timezone).
 		$bo_date_iso = '';
@@ -989,7 +1131,7 @@ final class XFW_XML_Feeds_Plugin {
 		// 1) Google Merchant Center XML item.
 		$g = '';
 		if ( ! empty( $settings['enable_google'] ) ) {
-			$g_brand = '' !== $brand_real ? $brand_real : ( ! empty( $settings['use_fallback_brand_google'] ) ? $fallback_brand : '' );
+			$g_brand = $brands['google'];
 
 			$g  = "    <item>\n";
 			$g .= '      <g:id>' . xfw_xml_safe( $offer_id ) . "</g:id>\n";
@@ -1081,7 +1223,7 @@ final class XFW_XML_Feeds_Plugin {
 					$f .= '      <g:sale_price_effective_date>' . xfw_xml_safe( $sale_eff_date ) . "</g:sale_price_effective_date>\n";
 				}
 			}
-			$f .= '      <g:brand>' . xfw_xml_safe( '' !== $brand_real ? $brand_real : $fallback_brand ) . "</g:brand>\n";
+			$f .= '      <g:brand>' . xfw_xml_safe( $brands['meta'] ) . "</g:brand>\n";
 			if ( '' !== $gtin ) {
 				$f .= '      <g:gtin>' . xfw_xml_safe( $gtin ) . "</g:gtin>\n";
 			}
@@ -1109,7 +1251,7 @@ final class XFW_XML_Feeds_Plugin {
 		// 3) Árukereső XML product (HUF stores only; skips outofstock).
 		$a = '';
 		if ( ! empty( $settings['enable_arukereso'] ) && 'HUF' === strtoupper( $currency ) && 'outofstock' !== $stock_status ) {
-			$delivery_time = $cat_info['is_express']
+			$delivery_time = $is_express
 				? xfw_decode_plain( (string) ( $settings['express_delivery_time'] ?? '3 munkanap' ) )
 				: xfw_decode_plain( (string) ( $settings['standard_delivery_time'] ?? '15 munkanap' ) );
 
@@ -1119,9 +1261,9 @@ final class XFW_XML_Feeds_Plugin {
 
 			$a  = "  <product>\n";
 			$a .= '    <identifier>' . xfw_xml_safe( $offer_id ) . "</identifier>\n";
-			$a .= '    <manufacturer>' . xfw_xml_safe( '' !== $brand_real ? $brand_real : $fallback_brand ) . "</manufacturer>\n";
+			$a .= '    <manufacturer>' . xfw_xml_safe( $brands['manufacturer'] ) . "</manufacturer>\n";
 			$a .= '    <name>' . xfw_xml_safe( $title ) . "</name>\n";
-			$a .= '    <category>' . xfw_xml_safe( $cat_info['breadcrumb'] ) . "</category>\n";
+			$a .= '    <category>' . xfw_xml_safe( $cat_info['arukereso_category'] ) . "</category>\n";
 			$a .= '    <product_url>' . xfw_xml_safe( $link ) . "</product_url>\n";
 			$a .= '    <price>' . $pay_int . "</price>\n";
 			$a .= '    <net_price>' . $net_int . "</net_price>\n";
@@ -1271,6 +1413,7 @@ final class XFW_XML_Feeds_Plugin {
 			'currency'      => $currency,
 			'webp_capable'  => $webp_capable,
 			'settings'      => $settings,
+			'category_map'  => $this->get_category_map(),
 			'total_parents' => count( $parent_ids ),
 			'total_batches' => count( $batches ),
 			'batches'       => $batches,
@@ -1295,13 +1438,7 @@ final class XFW_XML_Feeds_Plugin {
 			'batches_done'         => 0,
 			'run_webp_converted'   => 0,
 			'run_webp_failed'      => 0,
-			'run_skips'            => array(
-				'skipped_stock'   => 0,
-				'skipped_price'   => 0,
-				'skipped_image'   => 0,
-				'skipped_type'    => 0,
-				'skipped_fb_webp' => 0,
-			),
+			'run_skips'            => array_fill_keys( self::SKIP_KEYS, 0 ),
 			'webp_warning'         => $webp_warning,
 			'ak_warning'           => $ak_warning,
 			'last_finished'        => (string) ( $prev['last_finished'] ?? '' ),
@@ -1315,6 +1452,9 @@ final class XFW_XML_Feeds_Plugin {
 			'last_items_arukereso' => (int) ( $prev['last_items_arukereso'] ?? 0 ),
 			'last_channel_errors'  => is_array( $prev['last_channel_errors'] ?? null ) ? $prev['last_channel_errors'] : array(),
 			'last_nightly_date'    => (string) ( $prev['last_nightly_date'] ?? '' ),
+			'last_second_date'     => (string) ( $prev['last_second_date'] ?? '' ),
+			'last_ok_ts'           => is_array( $prev['last_ok_ts'] ?? null ) ? $prev['last_ok_ts'] : array(),
+			'last_error_products'  => array(),
 			'last_error'           => '',
 		);
 		update_option( self::STATE_OPT, $state, false );
@@ -1328,29 +1468,47 @@ final class XFW_XML_Feeds_Plugin {
 			return 'failed';
 		}
 
-		// Record nightly date only AFTER batch 0 was successfully enqueued.
-		if ( 'nightly' === $source ) {
-			$state['last_nightly_date'] = wp_date( 'Y-m-d' );
+		// Record the scheduled-run date only AFTER batch 0 was successfully enqueued.
+		if ( 'nightly' === $source || 'second' === $source ) {
+			$state[ 'nightly' === $source ? 'last_nightly_date' : 'last_second_date' ] = wp_date( 'Y-m-d' );
 			update_option( self::STATE_OPT, $state, false );
 		}
 
 		return 'started';
 	}
 
+	/**
+	 * Action Scheduler entry point. Any uncaught error aborts the run cleanly (state reset, lock released)
+	 * instead of leaving it "Running…" until the lock TTL expires and the next nightly run.
+	 */
 	public function process_batch( $run_id, $batch_idx ): void {
 		if ( ! function_exists( 'wc_get_product' ) ) {
 			return;
 		}
 		$run_id    = (string) $run_id;
 		$batch_idx = (int) $batch_idx;
+		try {
+			$this->process_batch_inner( $run_id, $batch_idx );
+		} catch ( \Throwable $t ) {
+			$this->abort_run(
+				$run_id,
+				$this->feed_dir() . '/runs/' . basename( $run_id ),
+				sprintf( 'Unhandled error in batch %d: %s (%s:%d)', $batch_idx, $t->getMessage(), basename( $t->getFile() ), $t->getLine() )
+			);
+		}
+	}
 
+	private function process_batch_inner( string $run_id, int $batch_idx ): void {
 		if ( ! $this->is_active_run( $run_id ) ) {
 			return;
 		}
 
-		$this->refresh_lock( $run_id );
-
 		$run_dir = $this->feed_dir() . '/runs/' . basename( $run_id );
+		if ( ! $this->refresh_lock( $run_id ) ) {
+			$this->abort_run( $run_id, $run_dir, 'Run lock lost (taken over by another run or deleted); stopping this run.' );
+			return;
+		}
+
 		$mpath   = $run_dir . '/manifest.json';
 		if ( ! file_exists( $mpath ) ) {
 			$this->abort_run( $run_id, $run_dir, 'Missing manifest.json.' );
@@ -1369,6 +1527,7 @@ final class XFW_XML_Feeds_Plugin {
 		}
 
 		$settings     = is_array( $manifest['settings'] ?? null ) ? $manifest['settings'] : $this->get_settings();
+		$cat_map      = is_array( $manifest['category_map'] ?? null ) ? $manifest['category_map'] : $this->get_category_map();
 		$currency     = (string) ( $manifest['currency'] ?? 'HUF' );
 		$webp_capable = ! empty( $manifest['webp_capable'] );
 		$parent_ids   = (array) $manifest['batches'][ $batch_idx ];
@@ -1377,17 +1536,16 @@ final class XFW_XML_Feeds_Plugin {
 		$tag          = sprintf( 'b%04d', $batch_idx );
 		$defer_file   = $run_dir . "/{$tag}.defers";
 		$defer_count  = file_exists( $defer_file ) ? (int) trim( (string) @file_get_contents( $defer_file ) ) : 0;
-		$allow_defer  = ( $defer_count < self::MAX_DEFERS_PER_RUN );
+		$allow_defer  = ( $defer_count < self::MAX_DEFERS_PER_BATCH );
 
-		$bstats = array(
-			'webp_converted'  => 0,
-			'webp_failed'     => 0,
-			'skipped_stock'   => 0,
-			'skipped_price'   => 0,
-			'skipped_image'   => 0,
-			'skipped_type'    => 0,
-			'skipped_fb_webp' => 0,
+		$bstats = array_merge(
+			array(
+				'webp_converted' => 0,
+				'webp_failed'    => 0,
+			),
+			array_fill_keys( self::SKIP_KEYS, 0 )
 		);
+		$error_products = array();
 
 		$buf_g    = '';
 		$buf_f    = '';
@@ -1395,52 +1553,67 @@ final class XFW_XML_Feeds_Plugin {
 		$deferred = false;
 
 		foreach ( $parent_ids as $pid ) {
-			$pid  = (int) $pid;
-			$post = get_post( $pid );
-			// Re-verify publish status and non-password protection at export time.
-			if ( ! ( $post instanceof WP_Post ) || 'publish' !== $post->post_status || '' !== (string) $post->post_password ) {
-				$bstats['skipped_type']++;
-				continue;
-			}
-			$product = wc_get_product( $pid );
-			if ( ! ( $product instanceof WC_Product ) || 'hidden' === $product->get_catalog_visibility() ) {
-				$bstats['skipped_type']++;
-				continue;
-			}
-			$cat_info        = $this->category_info( $product, $settings );
-			$brand_real      = $this->extract_brand( $product );
-			$parent_desc_raw = (string) $product->get_description();
+			$pid = (int) $pid;
+			// Per-product isolation: one broken product (bad meta, plugin conflict…) must not stall the run.
+			try {
+				$post = get_post( $pid );
+				// Re-verify publish status and non-password protection at export time.
+				if ( ! ( $post instanceof WP_Post ) || 'publish' !== $post->post_status || '' !== (string) $post->post_password ) {
+					$bstats['skipped_type']++;
+					continue;
+				}
+				$product = wc_get_product( $pid );
+				if ( ! ( $product instanceof WC_Product ) || 'hidden' === $product->get_catalog_visibility() ) {
+					$bstats['skipped_type']++;
+					continue;
+				}
+				$cat_info        = $this->category_info( $product, $settings, $cat_map );
+				$brand_real      = $this->extract_brand( $product );
+				$parent_desc_raw = (string) $product->get_description();
 
-			if ( $product->is_type( 'variable' ) ) {
-				foreach ( $product->get_children() as $cid ) {
-					$var = wc_get_product( $cid );
-					if ( ! ( $var instanceof WC_Product_Variation ) || 'publish' !== $var->get_status() ) {
-						continue;
+				if ( $product->is_type( 'variable' ) ) {
+					foreach ( $product->get_children() as $cid ) {
+						$var = wc_get_product( $cid );
+						if ( ! ( $var instanceof WC_Product_Variation ) || 'publish' !== $var->get_status() ) {
+							continue;
+						}
+						$res = $this->build_offer_xml( $var, $product, $cat_info, $brand_real, $parent_desc_raw, $settings, $currency, $webp_capable, $allow_defer, $webp_budget, $bstats );
+						if ( 'defer' === $res['status'] ) {
+							$deferred = true;
+							break 2;
+						}
+						if ( 'ok' === $res['status'] ) {
+							$buf_g .= $res['google'];
+							$buf_f .= $res['facebook'];
+							$buf_a .= $res['arukereso'];
+						}
 					}
-					$res = $this->build_offer_xml( $var, $product, $cat_info, $brand_real, $parent_desc_raw, $settings, $currency, $webp_capable, $allow_defer, $webp_budget, $bstats );
+				} elseif ( $product->is_type( 'simple' ) ) {
+					$res = $this->build_offer_xml( $product, $product, $cat_info, $brand_real, $parent_desc_raw, $settings, $currency, $webp_capable, $allow_defer, $webp_budget, $bstats );
 					if ( 'defer' === $res['status'] ) {
 						$deferred = true;
-						break 2;
+						break;
 					}
 					if ( 'ok' === $res['status'] ) {
 						$buf_g .= $res['google'];
 						$buf_f .= $res['facebook'];
 						$buf_a .= $res['arukereso'];
 					}
+				} else {
+					$bstats['skipped_type']++;
 				}
-			} elseif ( $product->is_type( 'simple' ) ) {
-				$res = $this->build_offer_xml( $product, $product, $cat_info, $brand_real, $parent_desc_raw, $settings, $currency, $webp_capable, $allow_defer, $webp_budget, $bstats );
-				if ( 'defer' === $res['status'] ) {
-					$deferred = true;
-					break;
+			} catch ( \Throwable $t ) {
+				$bstats['skipped_error']++;
+				if ( count( $error_products ) < 20 ) {
+					$error_products[] = $pid;
 				}
-				if ( 'ok' === $res['status'] ) {
-					$buf_g .= $res['google'];
-					$buf_f .= $res['facebook'];
-					$buf_a .= $res['arukereso'];
+				if ( function_exists( 'wc_get_logger' ) ) {
+					wc_get_logger()->error(
+						sprintf( 'XML Feeds: product #%d skipped in run %s: %s (%s:%d)', $pid, $run_id, $t->getMessage(), basename( $t->getFile() ), $t->getLine() ),
+						array( 'source' => self::AS_GROUP )
+					);
 				}
-			} else {
-				$bstats['skipped_type']++;
+				continue;
 			}
 		}
 
@@ -1480,10 +1653,14 @@ final class XFW_XML_Feeds_Plugin {
 		$fresh['run_webp_converted'] = (int) ( $fresh['run_webp_converted'] ?? 0 ) + $bstats['webp_converted'];
 		$fresh['run_webp_failed']    = (int) ( $fresh['run_webp_failed'] ?? 0 ) + $bstats['webp_failed'];
 		$skips                       = is_array( $fresh['run_skips'] ?? null ) ? $fresh['run_skips'] : array();
-		foreach ( array( 'skipped_stock', 'skipped_price', 'skipped_image', 'skipped_type', 'skipped_fb_webp' ) as $sk ) {
+		foreach ( self::SKIP_KEYS as $sk ) {
 			$skips[ $sk ] = (int) ( $skips[ $sk ] ?? 0 ) + (int) $bstats[ $sk ];
 		}
 		$fresh['run_skips'] = $skips;
+		if ( ! empty( $error_products ) ) {
+			$prev_err                     = is_array( $fresh['last_error_products'] ?? null ) ? $fresh['last_error_products'] : array();
+			$fresh['last_error_products'] = array_slice( array_values( array_unique( array_merge( $prev_err, $error_products ) ) ), 0, 20 );
+		}
 		update_option( self::STATE_OPT, $fresh, false );
 
 		if ( ! $this->enqueue_batch( $run_id, $batch_idx + 1 ) ) {
@@ -1649,15 +1826,12 @@ final class XFW_XML_Feeds_Plugin {
 				$fresh['last_webp_converted'] = (int) ( $fresh['run_webp_converted'] ?? 0 );
 				$fresh['last_webp_failed']    = (int) ( $fresh['run_webp_failed'] ?? 0 );
 				$fresh['last_skips']          = is_array( $fresh['run_skips'] ?? null ) ? $fresh['run_skips'] : array();
-				if ( isset( $published_counts['google'] ) ) {
-					$fresh['last_items_google'] = $published_counts['google'];
+				$ok_ts = is_array( $fresh['last_ok_ts'] ?? null ) ? $fresh['last_ok_ts'] : array();
+				foreach ( $published_counts as $ch_key => $cnt ) {
+					$fresh[ 'last_items_' . $ch_key ] = $cnt;
+					$ok_ts[ $ch_key ]                  = $now;
 				}
-				if ( isset( $published_counts['facebook'] ) ) {
-					$fresh['last_items_facebook'] = $published_counts['facebook'];
-				}
-				if ( isset( $published_counts['arukereso'] ) ) {
-					$fresh['last_items_arukereso'] = $published_counts['arukereso'];
-				}
+				$fresh['last_ok_ts'] = $ok_ts;
 			}
 
 			$fresh['last_error'] = empty( $channel_errors )
@@ -1683,15 +1857,14 @@ final class XFW_XML_Feeds_Plugin {
 	}
 
 	/**
-	 * DST-safe nightly scheduling in WordPress local timezone (recalculates exact next local HH:MM each day).
+	 * DST-safe daily scheduling in WordPress local timezone (recalculates the exact next local HH:MM each day).
 	 */
-	private function next_nightly_timestamp( bool $force_tomorrow = false ): int {
-		$settings = $this->get_settings();
-		$hour     = max( 0, min( 23, (int) ( $settings['nightly_hour'] ?? 2 ) ) );
-		$minute   = max( 0, min( 59, (int) ( $settings['nightly_minute'] ?? 30 ) ) );
-		$tz       = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'Europe/Budapest' );
-		$now      = new DateTimeImmutable( 'now', $tz );
-		$next     = $force_tomorrow
+	private function next_daily_timestamp( int $hour, int $minute, bool $force_tomorrow = false ): int {
+		$hour   = max( 0, min( 23, $hour ) );
+		$minute = max( 0, min( 59, $minute ) );
+		$tz     = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'Europe/Budapest' );
+		$now    = new DateTimeImmutable( 'now', $tz );
+		$next   = $force_tomorrow
 			? $now->modify( '+1 day' )->setTime( $hour, $minute, 0 )
 			: $now->setTime( $hour, $minute, 0 );
 
@@ -1702,12 +1875,57 @@ final class XFW_XML_Feeds_Plugin {
 	}
 
 	/**
-	 * Only check nightly schedule in admin/cron contexts to avoid extra DB queries on frontend pageviews.
+	 * Schedule definitions: hook => [enabled, hour, minute, state key for "already ran today", run source].
+	 */
+	private function daily_schedules( array $settings ): array {
+		return array(
+			self::HOOK_NIGHTLY => array(
+				'enabled' => true,
+				'hour'    => (int) ( $settings['nightly_hour'] ?? 2 ),
+				'minute'  => (int) ( $settings['nightly_minute'] ?? 30 ),
+				'key'     => 'last_nightly_date',
+				'source'  => 'nightly',
+			),
+			self::HOOK_SECOND  => array(
+				'enabled' => ! empty( $settings['second_run_enabled'] ),
+				'hour'    => (int) ( $settings['second_run_hour'] ?? 14 ),
+				'minute'  => (int) ( $settings['second_run_minute'] ?? 0 ),
+				'key'     => 'last_second_date',
+				'source'  => 'second',
+			),
+		);
+	}
+
+	private function next_scheduled( string $hook ) {
+		return function_exists( 'as_next_scheduled_action' )
+			? as_next_scheduled_action( $hook, array(), self::AS_GROUP )
+			: wp_next_scheduled( $hook );
+	}
+
+	private function schedule_single( string $hook, int $ts ): void {
+		if ( function_exists( 'as_schedule_single_action' ) ) {
+			as_schedule_single_action( $ts, $hook, array(), self::AS_GROUP );
+		} else {
+			wp_schedule_single_event( $ts, $hook );
+		}
+	}
+
+	private function unschedule_hook( string $hook ): void {
+		if ( function_exists( 'as_unschedule_all_actions' ) ) {
+			as_unschedule_all_actions( $hook );
+		}
+		wp_unschedule_hook( $hook );
+	}
+
+	/**
+	 * Only check schedules (and the stalled-run watchdog) in admin/cron contexts to avoid extra DB queries
+	 * on frontend pageviews.
 	 */
 	public function maybe_ensure_nightly_scheduled(): void {
 		if ( ! is_admin() && ! wp_doing_cron() ) {
 			return;
 		}
+		$this->maybe_reset_stalled_run();
 		$this->ensure_nightly_scheduled();
 	}
 
@@ -1715,32 +1933,77 @@ final class XFW_XML_Feeds_Plugin {
 		if ( ! function_exists( 'wc_get_product' ) ) {
 			return;
 		}
-		$ts = $this->next_nightly_timestamp( false );
-		if ( function_exists( 'as_next_scheduled_action' ) && function_exists( 'as_schedule_single_action' ) ) {
-			if ( false === as_next_scheduled_action( self::HOOK_NIGHTLY, array(), self::AS_GROUP ) ) {
-				as_schedule_single_action( $ts, self::HOOK_NIGHTLY, array(), self::AS_GROUP );
+		foreach ( $this->daily_schedules( $this->get_settings() ) as $hook => $def ) {
+			$pending = $this->next_scheduled( $hook );
+			if ( ! $def['enabled'] ) {
+				if ( false !== $pending ) {
+					$this->unschedule_hook( $hook );
+				}
+				continue;
 			}
-		} elseif ( ! wp_next_scheduled( self::HOOK_NIGHTLY ) ) {
-			wp_schedule_single_event( $ts, self::HOOK_NIGHTLY );
+			if ( false === $pending ) {
+				$this->schedule_single( $hook, $this->next_daily_timestamp( $def['hour'], $def['minute'], false ) );
+			}
 		}
 	}
 
 	public function handle_nightly_hook(): void {
+		$this->handle_daily_hook( self::HOOK_NIGHTLY );
+	}
+
+	public function handle_second_hook(): void {
+		$this->handle_daily_hook( self::HOOK_SECOND );
+	}
+
+	private function handle_daily_hook( string $hook ): void {
+		$defs = $this->daily_schedules( $this->get_settings() );
+		$def  = $defs[ $hook ] ?? null;
+		if ( null === $def || ! $def['enabled'] ) {
+			return;
+		}
+		$this->maybe_reset_stalled_run();
+
 		$state = get_option( self::STATE_OPT, array() );
-		$today = wp_date( 'Y-m-d' );
-		if ( ! is_array( $state ) || ( $state['last_nightly_date'] ?? '' ) !== $today ) {
-			$this->start_generation( 'nightly', false );
+		if ( ! is_array( $state ) || ( $state[ $def['key'] ] ?? '' ) !== wp_date( 'Y-m-d' ) ) {
+			$this->start_generation( $def['source'], false );
 		}
-		// Schedule tomorrow only if no future nightly action is already pending (prevents duplicates).
-		$next_ts = $this->next_nightly_timestamp( true );
-		if ( function_exists( 'as_next_scheduled_action' ) && function_exists( 'as_schedule_single_action' ) ) {
-			$existing = as_next_scheduled_action( self::HOOK_NIGHTLY, array(), self::AS_GROUP );
-			if ( ! is_int( $existing ) || $existing <= time() ) {
-				as_schedule_single_action( $next_ts, self::HOOK_NIGHTLY, array(), self::AS_GROUP );
+		// Schedule tomorrow only if no future action is already pending (prevents duplicates).
+		$existing = $this->next_scheduled( $hook );
+		if ( ! is_int( $existing ) || $existing <= time() ) {
+			$this->schedule_single( $hook, $this->next_daily_timestamp( $def['hour'], $def['minute'], true ) );
+		}
+	}
+
+	/**
+	 * Watchdog: a run whose batch died (PHP fatal, timeout, OOM) leaves no pending batch action behind.
+	 * When a run has made no progress for STALL_SECONDS and nothing is queued or running for it, abort it
+	 * so the lock is released and the next scheduled/manual run can start. A run that is merely waiting
+	 * for WP-Cron/Action Scheduler (pending action exists) is left alone.
+	 */
+	private function maybe_reset_stalled_run(): bool {
+		$state = get_option( self::STATE_OPT, array() );
+		if ( ! is_array( $state ) || empty( $state['running'] ) ) {
+			return false;
+		}
+		$run_id  = (string) ( $state['run_id'] ?? '' );
+		$updated = (int) ( $state['updated_at'] ?? 0 );
+		if ( '' === $run_id || ( time() - $updated ) < self::STALL_SECONDS ) {
+			return false;
+		}
+		$args = array( $run_id, (int) ( $state['batches_done'] ?? 0 ) );
+		if ( function_exists( 'as_next_scheduled_action' ) ) {
+			if ( false !== as_next_scheduled_action( self::HOOK_BATCH, $args, self::AS_GROUP ) ) {
+				return false;
 			}
-		} elseif ( ! wp_next_scheduled( self::HOOK_NIGHTLY ) ) {
-			wp_schedule_single_event( $next_ts, self::HOOK_NIGHTLY );
+		} elseif ( false !== wp_next_scheduled( self::HOOK_BATCH, $args ) ) {
+			return false;
 		}
+		$this->abort_run(
+			$run_id,
+			$this->feed_dir() . '/runs/' . basename( $run_id ),
+			sprintf( 'Stalled run auto-reset: no progress for %d+ minutes and no queued batch (likely PHP fatal/timeout; see WooCommerce → Status → Logs).', (int) ( self::STALL_SECONDS / 60 ) )
+		);
+		return true;
 	}
 
 	public function register_admin_menu(): void {
@@ -1754,6 +2017,18 @@ final class XFW_XML_Feeds_Plugin {
 		);
 	}
 
+	/**
+	 * Per-channel publish timestamp (state), falling back to the live file's mtime for runs made before 1.2.0.
+	 */
+	private function channel_last_ok_ts( array $state, string $ch_key ): int {
+		$ts = (int) ( ( is_array( $state['last_ok_ts'] ?? null ) ? $state['last_ok_ts'] : array() )[ $ch_key ] ?? 0 );
+		if ( $ts > 0 ) {
+			return $ts;
+		}
+		$file = $this->feed_dir() . '/' . $ch_key . '.xml';
+		return file_exists( $file ) ? (int) filemtime( $file ) : 0;
+	}
+
 	public function render_stale_admin_notice(): void {
 		if ( ! current_user_can( 'manage_woocommerce' ) ) {
 			return;
@@ -1762,10 +2037,25 @@ final class XFW_XML_Feeds_Plugin {
 		if ( ! is_array( $state ) ) {
 			return;
 		}
-		$last_ts = (int) ( $state['last_finished_ts'] ?? 0 );
-		if ( $last_ts > 0 && ( time() - $last_ts ) > ( 36 * HOUR_IN_SECONDS ) ) {
-			$url = admin_url( 'admin.php?page=xml-feeds-woocommerce' );
-			echo '<div class="notice notice-warning"><p><strong>XML Feeds for WooCommerce:</strong> No successful feed publish in over 36 hours. <a href="' . esc_url( $url ) . '">Inspect status &rarr;</a></p></div>';
+		$settings = $this->get_settings();
+		$url      = admin_url( 'admin.php?page=xml-feeds-woocommerce' );
+		$labels   = array( 'google' => 'Google', 'facebook' => 'Meta', 'arukereso' => 'Árukereső' );
+		$stale    = array();
+		$ever_ran = (int) ( $state['last_finished_ts'] ?? 0 ) > 0;
+		foreach ( self::CHANNELS as $ch_key ) {
+			if ( empty( $settings[ 'enable_' . $ch_key ] ) ) {
+				continue;
+			}
+			$ts = $this->channel_last_ok_ts( $state, $ch_key );
+			if ( ( $ts > 0 && ( time() - $ts ) > self::STALE_FEED_SECONDS ) || ( 0 === $ts && $ever_ran ) ) {
+				$stale[] = $labels[ $ch_key ];
+			}
+		}
+		if ( ! empty( $stale ) ) {
+			echo '<div class="notice notice-warning"><p><strong>XML Feeds for WooCommerce:</strong> No successful publish in over 36 hours for: ' . esc_html( implode( ', ', $stale ) ) . '. <a href="' . esc_url( $url ) . '">Inspect status &rarr;</a></p></div>';
+		}
+		if ( ! empty( $state['running'] ) && ( time() - (int) ( $state['updated_at'] ?? 0 ) ) > self::STALL_SECONDS ) {
+			echo '<div class="notice notice-warning"><p><strong>XML Feeds for WooCommerce:</strong> The current feed run has made no progress for over ' . (int) ( self::STALL_SECONDS / 60 ) . ' minutes. If no system cron runs Action Scheduler, batches only advance on site traffic. <a href="' . esc_url( $url ) . '">Inspect status &rarr;</a></p></div>';
 		}
 	}
 
@@ -1793,12 +2083,20 @@ final class XFW_XML_Feeds_Plugin {
 		} else {
 			delete_option( self::LOCK_OPT );
 		}
+		// Hook-only call cancels pending batches with ANY args ([run_id, idx]); a hook+group+[] call would only
+		// match actions whose args are literally [].
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
-			as_unschedule_all_actions( self::HOOK_BATCH, array(), self::AS_GROUP );
+			as_unschedule_all_actions( self::HOOK_BATCH );
 		}
+		wp_unschedule_hook( self::HOOK_BATCH );
 
 		wp_safe_redirect( admin_url( 'admin.php?page=xml-feeds-woocommerce&xfw_status=aborted' ) );
 		exit;
+	}
+
+	private function post_text( string $key, string $default = '', int $max_len = 0 ): string {
+		$val = isset( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $key ] ) ) : $default; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified by callers.
+		return $max_len > 0 ? xfw_decode_plain( $val, $max_len ) : $val;
 	}
 
 	public function handle_save_settings(): void {
@@ -1808,7 +2106,7 @@ final class XFW_XML_Feeds_Plugin {
 		check_admin_referer( 'xfw_save_settings' );
 
 		$site_name = xfw_decode_plain( (string) get_bloginfo( 'name' ) );
-		$fb_brand  = xfw_decode_plain( sanitize_text_field( wp_unslash( (string) ( $_POST['fallback_brand'] ?? '' ) ) ), 70 );
+		$fb_brand  = $this->post_text( 'fallback_brand', '', 70 );
 		if ( '' === $fb_brand ) {
 			$fb_brand = '' !== $site_name ? $site_name : 'Store';
 		}
@@ -1816,38 +2114,122 @@ final class XFW_XML_Feeds_Plugin {
 		if ( ! in_array( $policy, array( 'skip', 'fallback_original' ), true ) ) {
 			$policy = 'skip';
 		}
+		$express_mode = sanitize_key( (string) ( $_POST['express_mode'] ?? 'category' ) );
+		if ( ! in_array( $express_mode, self::express_modes(), true ) ) {
+			$express_mode = 'category';
+		}
 
 		$settings = array(
-			'enable_google'             => ! empty( $_POST['enable_google'] ),
-			'enable_facebook'           => ! empty( $_POST['enable_facebook'] ),
-			'enable_arukereso'          => ! empty( $_POST['enable_arukereso'] ),
-			'convert_webp_for_meta'     => ! empty( $_POST['convert_webp_for_meta'] ),
-			'webp_failure_policy'       => $policy,
-			'include_backorder'         => ! empty( $_POST['include_backorder'] ),
-			'include_outofstock'        => ! empty( $_POST['include_outofstock'] ),
-			'use_sku_as_gtin'           => ! empty( $_POST['use_sku_as_gtin'] ),
-			'emit_sku_as_mpn'           => ! empty( $_POST['emit_sku_as_mpn'] ),
-			'use_fallback_brand_google' => ! empty( $_POST['use_fallback_brand_google'] ),
-			'fallback_brand'            => $fb_brand,
-			'default_google_cat_id'     => preg_replace( '/\D+/', '', (string) ( $_POST['default_google_cat_id'] ?? '436' ) ),
-			'free_shipping_threshold'   => max( 0, (int) ( $_POST['free_shipping_threshold'] ?? 0 ) ),
-			'express_slugs'             => sanitize_text_field( wp_unslash( (string) ( $_POST['express_slugs'] ?? '' ) ) ),
-			'express_delivery_time'     => sanitize_text_field( wp_unslash( (string) ( $_POST['express_delivery_time'] ?? '3 munkanap' ) ) ),
-			'standard_delivery_time'    => sanitize_text_field( wp_unslash( (string) ( $_POST['standard_delivery_time'] ?? '15 munkanap' ) ) ),
-			'nightly_hour'              => max( 0, min( 23, (int) ( $_POST['nightly_hour'] ?? 2 ) ) ),
-			'nightly_minute'            => max( 0, min( 59, (int) ( $_POST['nightly_minute'] ?? 30 ) ) ),
+			'enable_google'                => ! empty( $_POST['enable_google'] ),
+			'enable_facebook'              => ! empty( $_POST['enable_facebook'] ),
+			'enable_arukereso'             => ! empty( $_POST['enable_arukereso'] ),
+			'convert_webp_for_meta'        => ! empty( $_POST['convert_webp_for_meta'] ),
+			'webp_failure_policy'          => $policy,
+			'strip_cdn_image_urls'         => ! empty( $_POST['strip_cdn_image_urls'] ),
+			'include_backorder'            => ! empty( $_POST['include_backorder'] ),
+			'include_outofstock'           => ! empty( $_POST['include_outofstock'] ),
+			'use_sku_as_gtin'              => ! empty( $_POST['use_sku_as_gtin'] ),
+			'emit_sku_as_mpn'              => ! empty( $_POST['emit_sku_as_mpn'] ),
+			'use_fallback_brand_google'    => ! empty( $_POST['use_fallback_brand_google'] ),
+			'fallback_brand'               => $fb_brand,
+			'override_brand'               => ! empty( $_POST['override_brand'] ),
+			'brand_override_value'         => $this->post_text( 'brand_override_value', '', 70 ),
+			'override_manufacturer'        => ! empty( $_POST['override_manufacturer'] ),
+			'manufacturer_override_value'  => $this->post_text( 'manufacturer_override_value', '', 70 ),
+			'disable_sale_price'           => ! empty( $_POST['disable_sale_price'] ),
+			'default_google_cat_id'        => (string) preg_replace( '/\D+/', '', (string) ( $_POST['default_google_cat_id'] ?? '436' ) ),
+			'label0_depth'                 => max( 1, min( 4, (int) ( $_POST['label0_depth'] ?? 2 ) ) ),
+			'exclude_express_from_primary' => ! empty( $_POST['exclude_express_from_primary'] ),
+			'free_shipping_threshold'      => max( 0, (int) ( $_POST['free_shipping_threshold'] ?? 0 ) ),
+			'express_mode'                 => $express_mode,
+			'express_slugs'                => $this->post_text( 'express_slugs' ),
+			'express_delivery_time'        => $this->post_text( 'express_delivery_time', '3 munkanap' ),
+			'standard_delivery_time'       => $this->post_text( 'standard_delivery_time', '15 munkanap' ),
+			'nightly_hour'                 => max( 0, min( 23, (int) ( $_POST['nightly_hour'] ?? 2 ) ) ),
+			'nightly_minute'               => max( 0, min( 59, (int) ( $_POST['nightly_minute'] ?? 30 ) ) ),
+			'second_run_enabled'           => ! empty( $_POST['second_run_enabled'] ),
+			'second_run_hour'              => max( 0, min( 23, (int) ( $_POST['second_run_hour'] ?? 14 ) ) ),
+			'second_run_minute'            => max( 0, min( 59, (int) ( $_POST['second_run_minute'] ?? 0 ) ) ),
 		);
 		update_option( self::SETTINGS_OPT, $settings, false );
 
-		// Reschedule next nightly run immediately with updated HH:MM.
-		if ( function_exists( 'as_unschedule_all_actions' ) ) {
-			as_unschedule_all_actions( self::HOOK_NIGHTLY, array(), self::AS_GROUP );
-		}
-		wp_clear_scheduled_hook( self::HOOK_NIGHTLY );
+		// Reschedule both daily runs immediately with the updated times.
+		$this->unschedule_hook( self::HOOK_NIGHTLY );
+		$this->unschedule_hook( self::HOOK_SECOND );
 		$this->ensure_nightly_scheduled();
 
 		wp_safe_redirect( admin_url( 'admin.php?page=xml-feeds-woocommerce&xfw_saved=1' ) );
 		exit;
+	}
+
+	/**
+	 * Save the per-category Google ID / Árukereső category / "never primary" table.
+	 * A trailing sentinel field detects PHP max_input_vars truncation so a cut-off POST never wipes rows.
+	 */
+	public function handle_save_category_map(): void {
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_die( esc_html__( 'Unauthorized.', 'xml-feeds-woocommerce' ) );
+		}
+		check_admin_referer( 'xfw_save_category_map' );
+
+		if ( empty( $_POST['xfw_catmap_complete'] ) ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=xml-feeds-woocommerce&xfw_status=catmap_truncated#xfw-category-map' ) );
+			exit;
+		}
+
+		$rows = isset( $_POST['xfw_cat'] ) && is_array( $_POST['xfw_cat'] ) ? wp_unslash( $_POST['xfw_cat'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized per field below.
+		$map  = array();
+		foreach ( $rows as $term_id => $row ) {
+			$term_id = (int) $term_id;
+			if ( $term_id <= 0 || ! is_array( $row ) ) {
+				continue;
+			}
+			$g = substr( (string) preg_replace( '/\D+/', '', (string) ( $row['g'] ?? '' ) ), 0, 7 );
+			$a = xfw_decode_plain( sanitize_text_field( (string) ( $row['a'] ?? '' ) ), 250 );
+			$x = ! empty( $row['x'] );
+			if ( '' !== $g || '' !== $a || $x ) {
+				$map[ $term_id ] = array( 'g' => $g, 'a' => $a, 'x' => $x );
+			}
+		}
+		update_option( self::CATMAP_OPT, $map, false );
+
+		wp_safe_redirect( admin_url( 'admin.php?page=xml-feeds-woocommerce&xfw_status=catmap_saved#xfw-category-map' ) );
+		exit;
+	}
+
+	/**
+	 * All product categories in tree order with depth, for the mapping table.
+	 *
+	 * @return array<int, array{term:WP_Term, depth:int, path:string}>
+	 */
+	private function product_category_tree(): array {
+		$terms = get_terms(
+			array(
+				'taxonomy'   => 'product_cat',
+				'hide_empty' => false,
+				'orderby'    => 'name',
+			)
+		);
+		if ( is_wp_error( $terms ) || ! is_array( $terms ) ) {
+			return array();
+		}
+		$children = array();
+		foreach ( $terms as $t ) {
+			$children[ (int) $t->parent ][] = $t;
+		}
+		$out  = array();
+		$walk = function ( int $parent_id, int $depth, array $path ) use ( &$walk, &$out, $children ): void {
+			foreach ( $children[ $parent_id ] ?? array() as $t ) {
+				$name  = xfw_decode_plain( $t->name );
+				$p     = array_merge( $path, array( $name ) );
+				$out[] = array( 'term' => $t, 'depth' => $depth, 'path' => implode( ' > ', $p ) );
+				if ( $depth < 12 ) {
+					$walk( (int) $t->term_id, $depth + 1, $p );
+				}
+			}
+		};
+		$walk( 0, 0, array() );
+		return $out;
 	}
 
 	public function render_admin_page(): void {
@@ -1866,16 +2248,16 @@ final class XFW_XML_Feeds_Plugin {
 		$mbstring_ok  = function_exists( 'mb_strlen' );
 		$currency     = function_exists( 'get_woocommerce_currency' ) ? strtoupper( (string) get_woocommerce_currency() ) : 'HUF';
 
-		$next_ts = function_exists( 'as_next_scheduled_action' )
-			? as_next_scheduled_action( self::HOOK_NIGHTLY, array(), self::AS_GROUP )
-			: wp_next_scheduled( self::HOOK_NIGHTLY );
-		if ( true === $next_ts ) {
-			$next_str = 'Running right now';
-		} elseif ( is_int( $next_ts ) && $next_ts > 0 ) {
-			$next_str = wp_date( 'Y-m-d H:i:s (T)', $next_ts );
-		} else {
-			$next_str = 'Not scheduled';
-		}
+		$fmt_next = static function ( $ts ): string {
+			if ( true === $ts ) {
+				return 'Running right now';
+			}
+			return ( is_int( $ts ) && $ts > 0 ) ? wp_date( 'Y-m-d H:i:s (T)', $ts ) : 'Not scheduled';
+		};
+		$next_str   = $fmt_next( $this->next_scheduled( self::HOOK_NIGHTLY ) );
+		$second_str = ! empty( $settings['second_run_enabled'] ) ? $fmt_next( $this->next_scheduled( self::HOOK_SECOND ) ) : 'Disabled';
+		$stalled    = ! empty( $state['running'] ) && ( time() - (int) ( $state['updated_at'] ?? 0 ) ) > self::STALL_SECONDS;
+		$err_ids    = is_array( $state['last_error_products'] ?? null ) ? array_map( 'intval', $state['last_error_products'] ) : array();
 
 		$ch_errors = is_array( $state['last_channel_errors'] ?? null ) ? $state['last_channel_errors'] : array();
 		$skips     = is_array( $state['last_skips'] ?? null ) ? $state['last_skips'] : array();
@@ -1909,6 +2291,10 @@ final class XFW_XML_Feeds_Plugin {
 				<div class="notice notice-info is-dismissible"><p>Active run aborted and lock cleared. Previous live XML feeds remain untouched.</p></div>
 			<?php elseif ( 'no_channels' === $status ) : ?>
 				<div class="notice notice-warning is-dismissible"><p>Enable at least one channel before running generation.</p></div>
+			<?php elseif ( 'catmap_saved' === $status ) : ?>
+				<div class="notice notice-success is-dismissible"><p>Category mapping saved. It applies from the next feed run.</p></div>
+			<?php elseif ( 'catmap_truncated' === $status ) : ?>
+				<div class="notice notice-error"><p>Category mapping NOT saved: the form was truncated by PHP <code>max_input_vars</code> (<?php echo (int) ini_get( 'max_input_vars' ); ?>). Raise <code>max_input_vars</code> on the server and save again.</p></div>
 			<?php elseif ( 'failed' === $status ) : ?>
 				<div class="notice notice-error is-dismissible"><p>Could not start generation. Check directory permissions (<code>xml-feeds</code>, <code>jpg</code>, <code>runs</code>), <code>XMLReader</code>, and WooCommerce &rarr; Status &rarr; Logs.</p></div>
 			<?php endif; ?>
@@ -1920,6 +2306,9 @@ final class XFW_XML_Feeds_Plugin {
 					<?php if ( ! empty( $state['running'] ) ) : ?>
 						<span style="color:#b45309;font-weight:700;">Running…</span>
 						(batch <?php echo (int) ( $state['batches_done'] ?? 0 ); ?> / <?php echo (int) ( $state['total_batches'] ?? 0 ); ?>, WebP&rarr;JPG this run: <?php echo (int) ( $state['run_webp_converted'] ?? 0 ); ?> ok / <?php echo (int) ( $state['run_webp_failed'] ?? 0 ); ?> failed)
+						<?php if ( $stalled ) : ?>
+							<br /><span style="color:#b91c1c;">No progress for <?php echo (int) floor( ( time() - (int) ( $state['updated_at'] ?? 0 ) ) / 60 ); ?> minutes. If a batch crashed, the run is auto-reset after <?php echo (int) ( self::STALL_SECONDS / 60 ); ?> minutes without a queued batch; otherwise check the system cron below.</span>
+						<?php endif; ?>
 					<?php else : ?>
 						<span style="color:#047857;font-weight:700;">Idle / Ready</span>
 					<?php endif; ?>
@@ -1937,10 +2326,15 @@ final class XFW_XML_Feeds_Plugin {
 						No price=<?php echo (int) ( $skips['skipped_price'] ?? 0 ); ?>,
 						No image=<?php echo (int) ( $skips['skipped_image'] ?? 0 ); ?>,
 						Hidden/other type=<?php echo (int) ( $skips['skipped_type'] ?? 0 ); ?>,
-						FB WebP skipped=<?php echo (int) ( $skips['skipped_fb_webp'] ?? 0 ); ?>
+						FB WebP skipped=<?php echo (int) ( $skips['skipped_fb_webp'] ?? 0 ); ?>,
+						Errors=<?php echo (int) ( $skips['skipped_error'] ?? 0 ); ?>
+						<?php if ( ! empty( $err_ids ) ) : ?>
+							(product IDs: <?php echo esc_html( implode( ', ', $err_ids ) ); ?> — details in WooCommerce &rarr; Status &rarr; Logs, source <code><?php echo esc_html( self::AS_GROUP ); ?></code>)
+						<?php endif; ?>
 					</p>
 				<?php endif; ?>
 				<p><strong>Next automatic nightly run:</strong> <?php echo esc_html( $next_str ); ?></p>
+				<p><strong>Next second daily run:</strong> <?php echo esc_html( $second_str ); ?></p>
 				<?php if ( ! empty( $state['last_error'] ) ) : ?>
 					<p style="color:#b91c1c;"><strong>Last channel/run error:</strong> <?php echo esc_html( (string) $state['last_error'] ); ?></p>
 				<?php endif; ?>
@@ -1968,7 +2362,7 @@ final class XFW_XML_Feeds_Plugin {
 				<h2 style="margin-top:0;">Live Feed URLs</h2>
 				<table class="widefat striped">
 					<thead>
-						<tr><th>Channel</th><th>Enabled</th><th>Feed URL</th><th>Offers</th><th>Size</th><th>Last Modified</th><th>Note</th></tr>
+						<tr><th>Channel</th><th>Enabled</th><th>Feed URL</th><th>Offers</th><th>Size</th><th>Last Published</th><th>Note</th></tr>
 					</thead>
 					<tbody>
 						<?php
@@ -1984,7 +2378,8 @@ final class XFW_XML_Feeds_Plugin {
 								<td><a href="<?php echo esc_url( $furl ); ?>" target="_blank" rel="noopener"><code><?php echo esc_html( $furl ); ?></code></a></td>
 								<td><?php echo $info['cnt'] > 0 ? (int) $info['cnt'] : '-'; ?></td>
 								<td><?php echo $exists ? esc_html( size_format( (int) filesize( $fpath ) ) ) : '<em>Not generated yet</em>'; ?></td>
-								<td><?php echo $exists ? esc_html( wp_date( 'Y-m-d H:i:s', (int) filemtime( $fpath ) ) ) : '-'; ?></td>
+								<?php $ok_ts = $this->channel_last_ok_ts( $state, $ch_key ); ?>
+								<td<?php echo ( $info['on'] && $ok_ts > 0 && ( time() - $ok_ts ) > self::STALE_FEED_SECONDS ) ? ' style="color:#b91c1c;font-weight:600;"' : ''; ?>><?php echo $ok_ts > 0 ? esc_html( wp_date( 'Y-m-d H:i:s', $ok_ts ) ) : '-'; ?></td>
 								<td style="font-size:12px;color:#b91c1c;"><?php echo esc_html( $err ); ?></td>
 							</tr>
 						<?php endforeach; ?>
@@ -2014,8 +2409,10 @@ final class XFW_XML_Feeds_Plugin {
 							</td>
 						</tr>
 						<tr>
-							<th scope="row">WebP &rarr; JPEG Cache</th>
+							<th scope="row">Images</th>
 							<td>
+								<label><input type="checkbox" name="strip_cdn_image_urls" value="1" <?php checked( ! empty( $settings['strip_cdn_image_urls'] ) ); ?> /> Use origin media URLs instead of image-CDN rewrites (Optimole, Jetpack Photon)</label>
+								<p class="description">Recommended: CDN URLs carry a cache-buster that changes on every CDN purge, which re-triggers image review for every item.</p>
 								<label><input type="checkbox" name="convert_webp_for_meta" value="1" <?php checked( ! empty( $settings['convert_webp_for_meta'] ) ); ?> /> Convert local <code>.webp</code> images to cached <code>.jpg</code> files for Meta &amp; Árukereső</label><br />
 								<label style="display:inline-block;margin-top:6px;">On conversion failure (Meta):
 									<select name="webp_failure_policy">
@@ -2023,6 +2420,23 @@ final class XFW_XML_Feeds_Plugin {
 										<option value="fallback_original" <?php selected( $settings['webp_failure_policy'], 'fallback_original' ); ?>>Try gallery JPEG, otherwise fall back to original URL</option>
 									</select>
 								</label>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row">Prices</th>
+							<td>
+								<label><input type="checkbox" name="disable_sale_price" value="1" <?php checked( ! empty( $settings['disable_sale_price'] ) ); ?> /> <strong>Disable sale prices in every feed</strong></label>
+								<p class="description">When on, no <code>g:sale_price</code> / <code>sale_price_effective_date</code> is emitted anywhere; <code>g:price</code> is the product's current price (the sale price if it is on sale, otherwise the regular price). Árukereső always receives the current price. <code>custom_label_2</code> still shows <code>On Sale</code> / <code>Regular</code> for campaign segmentation only (never shown to shoppers).</p>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row">Brand &amp; Manufacturer Overrides</th>
+							<td>
+								<label><input type="checkbox" name="override_brand" value="1" <?php checked( ! empty( $settings['override_brand'] ) ); ?> /> <strong>Override the brand of every product</strong> (Google &amp; Meta <code>g:brand</code>) with:</label>
+								<input type="text" name="brand_override_value" class="regular-text" maxlength="70" value="<?php echo esc_attr( (string) $settings['brand_override_value'] ); ?>" placeholder="<?php echo esc_attr( (string) $settings['fallback_brand'] ); ?>" /><br />
+								<label style="display:inline-block;margin-top:8px;"><input type="checkbox" name="override_manufacturer" value="1" <?php checked( ! empty( $settings['override_manufacturer'] ) ); ?> /> <strong>Override the manufacturer of every product</strong> (Árukereső <code>&lt;manufacturer&gt;</code>) with:</label>
+								<input type="text" name="manufacturer_override_value" class="regular-text" maxlength="70" value="<?php echo esc_attr( (string) $settings['manufacturer_override_value'] ); ?>" placeholder="<?php echo esc_attr( (string) $settings['fallback_brand'] ); ?>" />
+								<p class="description">Overrides ignore brand taxonomy terms. An enabled override with an empty value uses the Fallback Brand. Note: Google checks GTINs against the brand registered for them — overriding the brand on products with real manufacturer GTINs can cause mismatch warnings.</p>
 							</td>
 						</tr>
 						<tr>
@@ -2035,39 +2449,147 @@ final class XFW_XML_Feeds_Plugin {
 						</tr>
 						<tr>
 							<th scope="row"><label for="xfw_fallback_brand">Fallback Brand</label></th>
-							<td><input type="text" id="xfw_fallback_brand" name="fallback_brand" class="regular-text" value="<?php echo esc_attr( (string) $settings['fallback_brand'] ); ?>" /> <span class="description">Required for Meta &amp; Árukereső; never saved empty.</span></td>
+							<td><input type="text" id="xfw_fallback_brand" name="fallback_brand" class="regular-text" value="<?php echo esc_attr( (string) $settings['fallback_brand'] ); ?>" /> <span class="description">Used when a product has no brand term (Meta &amp; Árukereső always, Google when enabled above); never saved empty.</span></td>
 						</tr>
 						<tr>
-							<th scope="row"><label for="xfw_default_gcat">Default Google Taxonomy ID</label></th>
-							<td><input type="text" id="xfw_default_gcat" name="default_google_cat_id" class="small-text" value="<?php echo esc_attr( (string) $settings['default_google_cat_id'] ); ?>" /> <span class="description">Default: <code>436</code> (Furniture).</span></td>
+							<th scope="row">Categories</th>
+							<td>
+								<label for="xfw_default_gcat">Default Google Taxonomy ID:</label>
+								<input type="text" id="xfw_default_gcat" name="default_google_cat_id" class="small-text" value="<?php echo esc_attr( (string) $settings['default_google_cat_id'] ); ?>" /> <span class="description">Used when neither the category mapping below nor the name/category matcher finds a type. Default: <code>436</code> (Furniture).</span><br />
+								<label style="display:inline-block;margin-top:6px;"><code>custom_label_0</code> category level:
+									<select name="label0_depth">
+										<?php foreach ( array( 1 => 'Top level (e.g. Bútorok)', 2 => 'Second level (e.g. Ágyak, Székek)', 3 => 'Third level', 4 => 'Fourth level' ) as $lv => $lv_label ) : ?>
+											<option value="<?php echo (int) $lv; ?>" <?php selected( (int) $settings['label0_depth'], $lv ); ?>><?php echo esc_html( $lv_label ); ?></option>
+										<?php endforeach; ?>
+									</select>
+								</label><br />
+								<label style="display:inline-block;margin-top:6px;"><input type="checkbox" name="exclude_express_from_primary" value="1" <?php checked( ! empty( $settings['exclude_express_from_primary'] ) ); ?> /> Never use express/merchandising categories (matching the express slug keywords below) as a product's primary category when it has another category</label>
+							</td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="xfw_free_thresh">Free Shipping Threshold (&gt;=)</label></th>
 							<td><input type="number" min="0" id="xfw_free_thresh" name="free_shipping_threshold" class="small-text" value="<?php echo (int) $settings['free_shipping_threshold']; ?>" /> <span class="description">Emits <code>&lt;delivery_cost&gt;Free&lt;/delivery_cost&gt;</code> in Árukereső and <code>Free Shipping Tier</code> in <code>custom_label_1</code> (0 = disabled).</span></td>
 						</tr>
 						<tr>
-							<th scope="row"><label for="xfw_express_slugs">Express Category Slug Keywords</label></th>
-							<td><input type="text" id="xfw_express_slugs" name="express_slugs" class="regular-text" value="<?php echo esc_attr( (string) $settings['express_slugs'] ); ?>" /> <span class="description">Comma-separated slug tokens (e.g. <code>azonnal,expressz,raktar</code>). Negated slugs like <code>raktaron-kivul</code> are automatically ignored.</span></td>
+							<th scope="row">Express Delivery Detection</th>
+							<td>
+								<select name="express_mode">
+									<option value="category" <?php selected( $settings['express_mode'], 'category' ); ?>>Express category (slug keywords below)</option>
+									<option value="stock" <?php selected( $settings['express_mode'], 'stock' ); ?>>Managed stock quantity &gt; 0 (per variation)</option>
+									<option value="category_and_stock" <?php selected( $settings['express_mode'], 'category_and_stock' ); ?>>Express category AND stock &gt; 0</option>
+									<option value="category_or_stock" <?php selected( $settings['express_mode'], 'category_or_stock' ); ?>>Express category OR stock &gt; 0</option>
+								</select>
+								<p class="description">Drives Árukereső <code>delivery_time</code> and <code>custom_label_3</code>. Category mode marks every variation of an express product as express; stock mode only marks offers with managed stock on hand.</p>
+								<label for="xfw_express_slugs">Express category slug keywords:</label>
+								<input type="text" id="xfw_express_slugs" name="express_slugs" class="regular-text" value="<?php echo esc_attr( (string) $settings['express_slugs'] ); ?>" /> <span class="description">Comma-separated slug tokens (e.g. <code>azonnal,expressz,raktar</code>). Negated slugs like <code>raktaron-kivul</code> are automatically ignored.</span>
+							</td>
 						</tr>
 						<tr>
 							<th scope="row">Árukereső Max Delivery Time</th>
 							<td>
 								Express: <input type="text" name="express_delivery_time" class="regular-text" style="width:160px;" value="<?php echo esc_attr( (string) $settings['express_delivery_time'] ); ?>" />
 								&nbsp;&nbsp;Standard: <input type="text" name="standard_delivery_time" class="regular-text" style="width:160px;" value="<?php echo esc_attr( (string) $settings['standard_delivery_time'] ); ?>" />
-								<p class="description">Use a single maximum duration per Árukereső rules (e.g. <code>3 munkanap</code>, <code>15 munkanap</code> — not ranges).</p>
+								<p class="description">A single maximum per Árukereső rules (e.g. <code>3 munkanap</code>, <code>14 munkanap</code> — not ranges). Árukereső buckets: 1 = Raktáron, ≤3, ≤7 (max 1 hét), ≤14 (max 2 hét), more = min 2 hét.</p>
 							</td>
 						</tr>
 						<tr>
-							<th scope="row">Nightly Schedule (Site Timezone)</th>
+							<th scope="row">Schedule (Site Timezone)</th>
 							<td>
+								Nightly run:
 								<input type="number" min="0" max="23" name="nightly_hour" style="width:65px;" value="<?php echo (int) $settings['nightly_hour']; ?>" /> :
 								<input type="number" min="0" max="59" name="nightly_minute" style="width:65px;" value="<?php echo (int) $settings['nightly_minute']; ?>" />
-								<span class="description">Recalculated daily in WordPress local timezone (avoid 02:00–02:59 if you need exact wall-clock timing on spring DST shift day).</span>
+								<span class="description">Avoid 02:00–02:59 if you need exact wall-clock timing on the spring DST day.</span><br />
+								<label style="display:inline-block;margin-top:8px;"><input type="checkbox" name="second_run_enabled" value="1" <?php checked( ! empty( $settings['second_run_enabled'] ) ); ?> /> Second daily run at</label>
+								<input type="number" min="0" max="23" name="second_run_hour" style="width:65px;" value="<?php echo (int) $settings['second_run_hour']; ?>" /> :
+								<input type="number" min="0" max="59" name="second_run_minute" style="width:65px;" value="<?php echo (int) $settings['second_run_minute']; ?>" />
+								<p class="description">E.g. 14:00 so Árukereső's daily 16:00 download sees same-day prices and stock.</p>
 							</td>
 						</tr>
 					</table>
 					<?php submit_button( 'Save Settings' ); ?>
 				</form>
+			</div>
+
+			<?php
+			$tree       = $this->product_category_tree();
+			$cat_map    = $this->get_category_map();
+			$gt_labels  = xfw_google_taxonomy_labels();
+			$default_id = '' !== (string) $settings['default_google_cat_id'] ? (string) $settings['default_google_cat_id'] : '436';
+			$express_kw = array_filter( array_map( 'trim', explode( ',', strtolower( (string) $settings['express_slugs'] ) ) ) );
+			$max_vars   = (int) ini_get( 'max_input_vars' );
+			$inherit_g  = array();
+			$inherit_a  = array();
+			$inherit_x  = array();
+			?>
+			<div class="card" id="xfw-category-map" style="max-width:1200px;padding:16px 20px;margin-top:14px;">
+				<h2 style="margin-top:0;">Category Mapping</h2>
+				<p>
+					Set the Google product category (numeric ID) and the Árukereső category per shop category. Subcategories inherit from their parent when left empty.
+					Empty rows fall back to automatic detection from the product name and category path (shown as <em>auto</em>).
+					<strong>Map the specific type categories</strong> (e.g. <em>Ágyak</em>, <em>Székek</em>, <em>Fotelek</em>) rather than a catch-all parent such as <em>Bútorok</em>: a parent's mapping applies to every subcategory and replaces automatic detection for all of them.
+					Tick <strong>Never primary</strong> for merchandising/collection categories (e.g. <em>Azonnal elvihető bútorok</em>, <em>Bútor kollekciók</em> — subcategories included) so the product's real type category is used for <code>product_type</code>, <code>custom_label_0</code> and Árukereső <code>category</code>.
+					Google IDs: <a href="https://www.google.com/basepages/producttype/taxonomy-with-ids.en-US.txt" target="_blank" rel="noopener">official taxonomy list</a>.
+				</p>
+				<?php if ( empty( $tree ) ) : ?>
+					<p><em>No product categories found.</em></p>
+				<?php else : ?>
+					<?php if ( $max_vars > 0 && ( count( $tree ) * 3 + 10 ) > $max_vars ) : ?>
+						<div class="notice notice-warning inline"><p>This table has <?php echo (int) count( $tree ); ?> categories; PHP <code>max_input_vars</code> is <?php echo (int) $max_vars; ?>. If saving reports truncation, raise <code>max_input_vars</code>.</p></div>
+					<?php endif; ?>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+						<?php wp_nonce_field( 'xfw_save_category_map' ); ?>
+						<input type="hidden" name="action" value="xfw_save_category_map" />
+						<datalist id="xfw-gtax">
+							<?php foreach ( $gt_labels as $gid => $glabel ) : ?>
+								<option value="<?php echo esc_attr( (string) $gid ); ?>"><?php echo esc_html( $glabel ); ?></option>
+							<?php endforeach; ?>
+						</datalist>
+						<table class="widefat striped" style="margin-top:8px;">
+							<thead>
+								<tr><th style="width:30%;">Shop category</th><th style="width:6%;">Products</th><th style="width:24%;">Google taxonomy ID</th><th style="width:32%;">Árukereső category</th><th style="width:8%;">Never primary</th></tr>
+							</thead>
+							<tbody>
+								<?php
+								foreach ( $tree as $row ) :
+									$t      = $row['term'];
+									$tid    = (int) $t->term_id;
+									$pid    = (int) $t->parent;
+									$m      = $cat_map[ $tid ] ?? array( 'g' => '', 'a' => '', 'x' => false );
+									$own_g  = (string) $m['g'];
+									$own_a  = (string) $m['a'];
+									$par_g  = $inherit_g[ $pid ] ?? '';
+									$par_a  = $inherit_a[ $pid ] ?? '';
+									$par_x  = ! empty( $inherit_x[ $pid ] );
+									$inherit_g[ $tid ] = '' !== $own_g ? $own_g : $par_g;
+									$inherit_a[ $tid ] = '' !== $own_a ? $own_a : $par_a;
+									$inherit_x[ $tid ] = $par_x || ! empty( $m['x'] );
+									$auto_g = '' !== $par_g ? $par_g : xfw_match_google_taxonomy_id( $row['path'], '', $default_id );
+									$eff_g  = '' !== $own_g ? $own_g : $auto_g;
+									$is_merch = ! empty( $settings['exclude_express_from_primary'] ) && xfw_slug_matches_express( array( (string) $t->slug ), $express_kw );
+									?>
+									<tr>
+										<td style="padding-left:<?php echo (int) ( 8 + 18 * $row['depth'] ); ?>px;">
+											<?php echo esc_html( xfw_decode_plain( $t->name ) ); ?>
+											<?php if ( $row['depth'] > 0 ) : ?><br /><span style="font-size:11px;color:#777;"><?php echo esc_html( $row['path'] ); ?></span><?php endif; ?>
+										</td>
+										<td><?php echo (int) $t->count; ?></td>
+										<td>
+											<input type="text" inputmode="numeric" pattern="[0-9]*" list="xfw-gtax" name="xfw_cat[<?php echo (int) $tid; ?>][g]" value="<?php echo esc_attr( $own_g ); ?>" placeholder="<?php echo esc_attr( ( '' !== $par_g ? 'inherits ' : 'auto ' ) . $auto_g ); ?>" style="width:110px;" />
+											<br /><span style="font-size:11px;color:<?php echo '' !== $own_g ? '#047857' : '#777'; ?>;"><?php echo esc_html( ( '' !== $own_g ? '' : ( '' !== $par_g ? 'inherited: ' : 'auto: ' ) ) . ( $gt_labels[ $eff_g ] ?? ( 'ID ' . $eff_g ) ) ); ?></span>
+										</td>
+										<td><input type="text" name="xfw_cat[<?php echo (int) $tid; ?>][a]" value="<?php echo esc_attr( $own_a ); ?>" placeholder="<?php echo esc_attr( '' !== $par_a ? $par_a : $row['path'] ); ?>" style="width:100%;" maxlength="250" /></td>
+										<td style="text-align:center;">
+											<input type="checkbox" name="xfw_cat[<?php echo (int) $tid; ?>][x]" value="1" <?php checked( ! empty( $m['x'] ) ); ?> />
+											<?php if ( $par_x ) : ?><br /><span style="font-size:11px;color:#777;">inherited</span><?php elseif ( $is_merch ) : ?><br /><span style="font-size:11px;color:#777;">auto (express)</span><?php endif; ?>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+						<input type="hidden" name="xfw_catmap_complete" value="1" />
+						<?php submit_button( 'Save Category Mapping' ); ?>
+					</form>
+				<?php endif; ?>
 			</div>
 
 			<div class="card" style="max-width:980px;padding:16px 20px;margin-top:14px;">

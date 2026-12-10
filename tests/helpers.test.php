@@ -119,9 +119,10 @@ assert_eq( '', xfw_valid_gtin( 'SKU-12345' ), 'non-numeric SKU rejected' );
 assert_eq( '', xfw_valid_gtin( '1234567' ), '7-digit number rejected' );
 
 // ---------------------------------------------------------------------------
-// 4. xfw_match_google_taxonomy_id() — including all v1.1.0 regression cases!
+// 4. xfw_match_google_taxonomy_id() — generic regression cases
 // ---------------------------------------------------------------------------
-assert_eq( '4299', xfw_match_google_taxonomy_id( 'Kerti bútorok > Kerti székek', 'Rattan szék' ), 'outdoor beats chair -> 4299' );
+assert_eq( '6828', xfw_match_google_taxonomy_id( 'Kerti bútorok > Kerti székek', 'Rattan szék' ), 'outdoor chair -> 6828 Outdoor Chairs' );
+assert_eq( '4299', xfw_match_google_taxonomy_id( 'Kerti bútorok', 'Ismeretlen kerti termék' ), 'unknown outdoor furniture -> 4299' );
 assert_eq( '460', xfw_match_google_taxonomy_id( 'Nappali', 'Kihúzható kanapéágy' ), 'sofa bed beats bed -> 460' );
 assert_eq( '462', xfw_match_google_taxonomy_id( 'Hálószoba > Éjjeliszekrény', 'Tölgy éjjeliszekrény' ), 'nightstand beats cabinet -> 462' );
 assert_eq( '2696', xfw_match_google_taxonomy_id( 'Hálószoba', 'Ortopéd matrac 160x200' ), 'mattress -> 2696' );
@@ -129,25 +130,90 @@ assert_eq( '505764', xfw_match_google_taxonomy_id( 'Hálószoba > Franciaágyak'
 assert_eq( '1463', xfw_match_google_taxonomy_id( 'Étkező > Bárszékek', 'Bársony bárszék' ), 'bar stool beats chair -> 1463' );
 assert_eq( '6800', xfw_match_google_taxonomy_id( 'Iroda', 'Ergonomikus gamer szék' ), 'gaming chair -> 6800' );
 assert_eq( '2045', xfw_match_google_taxonomy_id( 'Iroda', 'Irodai forgószék' ), 'office swivel chair -> 2045' );
-assert_eq( '443', xfw_match_google_taxonomy_id( 'Étkező > Székek', 'Étkező forgószék bársony' ), 'dining swivel chair -> 443 (not office chair!)' );
+assert_eq( '5886', xfw_match_google_taxonomy_id( 'Étkező > Székek', 'Étkező forgószék bársony' ), 'dining swivel chair -> 5886 (not office chair)' );
 assert_eq( '458', xfw_match_google_taxonomy_id( 'Nappali', 'Kárpitozott puff' ), 'ottoman -> 458' );
-assert_eq( '443', xfw_match_google_taxonomy_id( 'Nappali > Fotelek', 'Füles fotel' ), 'armchair -> 443' );
+assert_eq( '6499', xfw_match_google_taxonomy_id( 'Nappali > Fotelek', 'Füles fotel' ), 'armchair -> 6499' );
 assert_eq( '1395', xfw_match_google_taxonomy_id( 'Nappali', 'Márvány dohányzóasztal' ), 'coffee table beats table -> 1395' );
 assert_eq( '4355', xfw_match_google_taxonomy_id( 'Étkező > Asztalok és székek', 'Bővíthető étkezőasztal' ), 'product title dining table beats parent category székek -> 4355' );
-assert_eq( '1602', xfw_match_google_taxonomy_id( 'Nappali', 'Oak Sofa Table' ), 'sofa table -> 1602 (not sofa 460!)' );
+assert_eq( '1602', xfw_match_google_taxonomy_id( 'Nappali', 'Oak Sofa Table' ), 'sofa table -> 1602 (not sofa 460)' );
 assert_eq( '457', xfw_match_google_taxonomy_id( 'Nappali', 'Modern TV-szekrény tölgy' ), 'hyphenated TV-szekrény -> 457' );
-assert_eq( '6356', xfw_match_google_taxonomy_id( 'Előszoba', 'Polcos komód' ), 'polcos komód -> 6356 cabinet (not shelf 465)' );
+assert_eq( '4195', xfw_match_google_taxonomy_id( 'Előszoba', 'Polcos komód' ), 'polcos komód -> 4195 dresser (not shelf)' );
 assert_eq( '2032', xfw_match_google_taxonomy_id( 'Fürdőszoba', 'Fekete mosdó csaptelep' ), 'faucet beats sink & bathroom -> 2032' );
-assert_eq( '594', xfw_match_google_taxonomy_id( 'Világítás', 'Asztali lámpa réz' ), 'asztali lámpa -> 594 lighting (not table 6392!)' );
-assert_eq( '594', xfw_match_google_taxonomy_id( 'Világítás', 'Lágy fényű állólámpa' ), 'lágy fényű lámpa -> 594 lighting (not bed 505764!)' );
-assert_eq( '594', xfw_match_google_taxonomy_id( 'Kerti világítás', 'Kerti LED lámpa' ), 'kerti lámpa -> 594 lighting (not outdoor furniture 4299!)' );
-assert_eq( '594', xfw_match_google_taxonomy_id( 'Lighting', 'Bedroom Night Lamp' ), 'bedroom night lamp -> 594 lighting (not bed!)' );
-assert_eq( '594', xfw_match_google_taxonomy_id( 'Lighting', 'Adjustable Desk Lamp' ), 'adjustable desk lamp -> 594 lighting (not table/desk!)' );
-assert_eq( '595', xfw_match_google_taxonomy_id( 'Fürdőszoba', 'Fürdőszoba fali tükör' ), 'fürdőszoba tükör -> 595 mirror (not vanity 2081!)' );
-assert_eq( '458', xfw_match_google_taxonomy_id( 'Nappali', 'Lágy tapintású puff' ), 'lágy puff -> 458 ottoman (not bed!)' );
-assert_eq( '436', xfw_match_google_taxonomy_id( 'Kiegészítők', 'Bársony székhuzat' ), 'chair cover falls back to default -> 436' );
-assert_eq( '436', xfw_match_google_taxonomy_id( 'Alkatrészek', 'Bútorszerelvény készlet' ), 'furniture hardware does not match plumbing -> 436' );
+assert_eq( '4636', xfw_match_google_taxonomy_id( 'Világítás', 'Asztali lámpa réz' ), 'asztali lámpa -> 4636 lamp (not table)' );
+assert_eq( '4636', xfw_match_google_taxonomy_id( 'Nappali', 'Lágy fényű állólámpa' ), 'lágy fényű állólámpa -> 4636 without help from a lighting category (not bed)' );
+assert_eq( '4636', xfw_match_google_taxonomy_id( 'Kerti világítás', 'Kerti LED lámpa' ), 'kerti lámpa stays lighting (not outdoor furniture)' );
+assert_eq( '4636', xfw_match_google_taxonomy_id( 'Lighting', 'Bedroom Night Lamp' ), 'bedroom night lamp -> lamp (not bed)' );
+assert_eq( '4636', xfw_match_google_taxonomy_id( 'Lighting', 'Adjustable Desk Lamp' ), 'adjustable desk lamp -> lamp (not desk)' );
+assert_eq( '595', xfw_match_google_taxonomy_id( 'Fürdőszoba', 'Fürdőszoba fali tükör' ), 'fürdőszoba tükör -> 595 mirror (not vanity)' );
+assert_eq( '458', xfw_match_google_taxonomy_id( 'Nappali', 'Lágy tapintású puff' ), 'lágy puff -> 458 ottoman (not bed)' );
+assert_eq( '599', xfw_match_google_taxonomy_id( 'Kiegészítők', 'Bársony székhuzat' ), 'chair cover -> 599 Slipcovers (not a chair)' );
+assert_eq( '436', xfw_match_google_taxonomy_id( 'Székek', 'Bútorszerelvény készlet' ), 'furniture hardware stops matching -> default 436 (not plumbing, not chairs)' );
 assert_eq( '536', xfw_match_google_taxonomy_id( 'Egyéb', 'Ismeretlen termék', '536' ), 'custom fallback respected' );
+
+// ---------------------------------------------------------------------------
+// 4b. Hungarian compounds, plurals and word-end false positives (real catalogue titles)
+// ---------------------------------------------------------------------------
+$hu_cases = array(
+	// expected, breadcrumb, title, label
+	array( '2081', 'Bútorok > Fürdőszobabútorok > Adel Black', 'Adel Black 2 fiókos mosdószekrény 60 cm széles', 'mosdószekrény -> 2081 Bathroom Vanities (not sink)' ),
+	array( '2081', 'Bútorok > Fürdőszobabútorok > Szerelvények - Mosdópultok', 'Wotan tölgy mosdópult 120 cm-es', 'mosdópult -> 2081' ),
+	array( '2886', 'Bútorok > Fürdőszobabútorok > Szerelvények - Pultra ültethető mosdók', 'Matt fehér pult mosdó Lena, klikk-klakk lefolyóval', 'pult mosdó -> 2886 Bathroom Sinks' ),
+	array( '2081', 'Bútorok > Fürdőszobabútorok > Kézmosó és toalett bútorok', 'Adel Black Nova fali szekrény 30x30 cm', 'generic szekrény refined by Fürdőszobabútorok (not sink from "Kézmosó")' ),
+	array( '6372', 'Bútorok > Fürdőszobabútorok > Classic', 'Classic falipolc', 'falipolc -> 6372 Wall Shelves' ),
+	array( '460', 'Bútorok > Azonnal elvihető bútorok', 'PILO fonott szalonkanapé, homokszínű, azonnal elvihető', 'szalonkanapé -> 460 (head noun at word end)' ),
+	array( '6499', 'Bútorok > Ülőgarnitúrák > Fekvőfotelek', 'Leonora fekvőfotel, 1. kategória választható színek', 'fekvőfotel -> 6499' ),
+	array( '460', 'Bútorok > Ülőgarnitúrák > Alberta', 'Alberta sarokgarnitúra, Manhattan 06, jobbos, raktárról', 'sarokgarnitúra -> 460' ),
+	array( '460', 'Bútorok > Ülőgarnitúrák > Loren', 'LOREN 230 cm széles sarok, választható színek', 'plural category "Ülőgarnitúrák" -> 460' ),
+	array( '460', 'Bútorok > Ülőgarnitúrák > Jazz', 'Jazz ívelt szófa, balos, választható kárpit', 'szófa -> 460' ),
+	array( '500064', 'Bútorok > Ülőgarnitúrák > Bruno', 'Bruno íves sarok, balos heverőelem', 'heverőelem -> 500064 Sectional Sofa Units (not bed)' ),
+	array( '500064', 'Bútorok > Ülőgarnitúrák > BigHall moduláris sarok', 'BigHall fotel elem', 'fotel elem -> 500064 (not armchair)' ),
+	array( '2696', 'Bútorok > Matracok', 'Pescara bonell rugós matrac, H3, aloe vera huzat', 'rugós matrac -> 2696 (rug must not hit rugós; huzat is not a cover here)' ),
+	array( '4452', 'Bútorok > Matracok', 'Majestic vízálló matracvédő', 'matracvédő -> 4452 Mattress Protectors' ),
+	array( '505764', 'Bútorok > Ágyak > Kontinentális ágyak', 'JULIETTE kontinentális ágy matraccal', '"matraccal" (with mattress) stays a bed' ),
+	array( '505764', 'Bútorok > Ágyak > Expressz kollekció', 'Chloé 90x200 cm', 'plural category "Ágyak" -> bed' ),
+	array( '5886', 'Bútorok > Székek > Forgó étkezőszékek', 'BONITO forgószék, tölgy-beige plüss', 'generic forgószék refined by leaf "Forgó étkezőszékek" -> 5886 (not office chair)' ),
+	array( '6499', 'Bútorok > Fotelek > Forgófotelek', 'ISLA arany lábú forgószék, krémszínű velúr', 'generic forgószék refined by "Forgófotelek" -> 6499' ),
+	array( '2045', 'Bútorok > Fotelek > Forgófotelek', 'AUSTIN dió irodai forgófotel, fekete ekobőr', 'irodai forgófotel -> 2045' ),
+	array( '5886', 'Bútorok > Azonnal elvihető bútorok', 'Caren steppelt étkezőszék, fekete/etno', 'étkezőszék -> 5886' ),
+	array( '443', 'Bútorok > Székek > Hajlított székek', 'ARDEN szék, barna kárpit-dió', 'generic chair stays 443 when nothing refines it' ),
+	array( '2524', 'Lámpák > Modern / minimál > Bot', '6-ágú függeszték BOT BLACK', 'függeszték -> 2524 Ceiling Light Fixtures ("ágú" is not "ágy")' ),
+	array( '2524', 'Lámpák > Modern / minimál > Neptun brass', 'Plafon 3-ágú Neptun szatinált réz', 'plafon -> 2524' ),
+	array( '2249', 'Lámpák > Elegáns / art deco > Sofia', 'Sofia SI-1 csillár', 'csillár -> 2249 Chandeliers' ),
+	array( '6073', 'Lámpák > Modern / minimál > Pola', 'Pola POK falikar, tölgy', 'falikar -> 6073 Wall Light Fixtures' ),
+	array( '594', 'Lámpák > Modern', 'Pola PO-4', 'plural category "Lámpák" -> 594 Lighting' ),
+	array( '602', 'Óriás kaspók, padlóvázák > Tilla', 'Tilla padlóváza, 90 cm, terrakotta', 'padlóváza -> 602 Vases' ),
+	array( '721', 'Kerti bútorok', 'Kerti kaspó', 'kerti kaspó -> 721 Pots & Planters (not outdoor furniture)' ),
+	array( '1395', 'Bútorok > Asztalok', 'Tükörfényes dohányzóasztal', '"tükörfényes" (mirror-gloss) is not a mirror' ),
+	array( '1395', 'Bútorok > Dohányzóasztalok', 'DUO 2-részes dohányzóasztal garnitúra', 'table "garnitúra" (set) is not a sofa' ),
+	array( '1549', 'Bútorok > Ágyak > Tárolók, éjjeliszekrények, asztalkák', 'Divano asztalka, választható színek', 'asztalka -> 1549 End Tables' ),
+	array( '4355', 'Bútorok > Asztalok > Bővíthető asztalok', 'NEXUS bővíthető ovális asztal, fehér láb', 'bővíthető ... asztal -> 4355' ),
+	array( '4355', 'Bútorok > Asztalok > Bővíthető asztalok', "T'LooP állítható asztal, választható színek", 'generic asztal refined by "Bővíthető asztalok" -> 4355' ),
+	array( '4191', 'Bútorok > Állítható magasságú íróasztalok', 'SHIFT elektromos gamer asztal, 120 cm', 'gamer asztal -> 4191 Desks' ),
+	array( '6360', 'Bútorok > Bútor kollekciók > Élanthé sands', 'Élanthé J fésülködőasztal, sands', 'fésülködőasztal -> 6360 Bedroom Vanities' ),
+	array( '448', 'Bútorok > Bútor kollekciók > Lamelo', 'LAMELO Keskeny vitrin LA2', 'vitrin -> 448' ),
+	array( '447', 'Bútorok > Bútor kollekciók > Zante black', 'ZA2 Fiókos tálaló, fekete', 'tálaló -> 447 Buffets & Sideboards' ),
+	array( '6356', 'Bútorok > Előszoba bútorok > Galia Hall', 'Cipősszekrény GAL P01, fehér', 'cipősszekrény -> 6356' ),
+	array( '6356', 'Bútorok > Előszoba bútorok > Home', 'Home előszobafal, Green Stone', 'előszobafal -> 6356' ),
+	array( '5708', 'Bútorok > Előszoba bútorok > Galia Hall', 'Keskeny fogas GAL P03, fehér', 'fogas -> 5708 Coat & Hat Racks' ),
+	array( '6851', 'Bútorok > Előszoba bútorok > Galia Hall', 'Ülőláda GAL P02', 'ülőláda -> 6851 Storage & Entryway Benches' ),
+	array( '6828', 'Bútorok > Székek > The Masters', "a'la MASTERS kültéri étkezőszék, black", 'kültéri étkezőszék -> 6828 Outdoor Chairs' ),
+	array( '4105', 'Kerti bútorok', 'Rattan napozóágy', 'napozóágy -> 4105 Sunloungers' ),
+	array( '569', 'Bútorok > Ágyak', 'Ágytakaró 220x240', 'ágytakaró is bedding, not a bed' ),
+	array( '6392', 'Iroda', 'Tablet tartó asztal', 'English "table" must not match "tablet" (generic Hungarian asztal wins)' ),
+	array( '436', 'Iroda', 'Desk organizer', 'desk organizer is not a desk' ),
+);
+foreach ( $hu_cases as $c ) {
+	assert_eq( $c[0], xfw_match_google_taxonomy_id( $c[1], $c[2] ), $c[3] );
+}
+assert_eq( '4636', xfw_match_taxonomy_segment( 'állólámpa' ), 'segment wrapper: állólámpa -> 4636' );
+assert_eq( '', xfw_match_taxonomy_segment( 'Bútor kollekciók' ), 'segment wrapper: no match -> empty string' );
+assert_eq( '6828', xfw_outdoor_taxonomy_id( '5886' ), 'outdoor map: dining chair -> outdoor chair' );
+assert_eq( '4636', xfw_outdoor_taxonomy_id( '4636' ), 'outdoor map leaves lighting untouched' );
+foreach ( xfw_google_taxonomy_labels() as $gid => $glabel ) {
+	if ( ! preg_match( '/^\d+$/', (string) $gid ) || '' === $glabel ) {
+		assert_eq( true, false, "taxonomy label table has a malformed entry for {$gid}" );
+	}
+}
 
 // ---------------------------------------------------------------------------
 // 5. xfw_format_price_iso(), xfw_price_tier_label(), express slugs & units
@@ -176,6 +242,61 @@ assert_eq( '24.5 in', xfw_convert_dimension_cm( 24.5, 'in' ), 'in dimension pres
 assert_eq( '42.5 kg', xfw_convert_weight_kg( 42.5, 'kg' ), 'kg weight formatting' );
 assert_eq( '500 g', xfw_convert_weight_kg( 500, 'g' ), 'g weight preserved' );
 assert_eq( '12 lb', xfw_convert_weight_kg( 12, 'lbs' ), 'lbs normalized to Google lb' );
+
+// ---------------------------------------------------------------------------
+// 6. Shortcodes, CDN URLs, attribute values, sale dates, prices, brands, express, labels
+// ---------------------------------------------------------------------------
+assert_eq( 'Méret [cm]: 120 Csomag [2 db]', xfw_clean_text( 'Méret [cm]: 120 Csomag [2 db]' ), 'ordinary bracketed text such as [cm] / [2 db] is kept' );
+assert_eq( 'Hello world Go', xfw_clean_text( '[ux_banner height="300px"]Hello[/ux_banner] [row][col span="6"]world[/col][/row] [button text="Go" link="/"]Go' ), 'Flatsome/page-builder shortcode tags stripped, content kept' );
+assert_eq( 'Kép leírás', xfw_clean_text( '[caption id="attachment_1" align="alignnone"]Kép leírás[/caption]' ), 'WordPress caption shortcode stripped' );
+
+assert_eq(
+	'https://artpresident.hu/wp-content/uploads/2026/01/foo.webp',
+	xfw_strip_cdn_image_url( 'https://mlcuaxlwduny.i.optimole.com/cb:J-fU~573ef/w:1000/h:981/q:90/f:best/https://artpresident.hu/wp-content/uploads/2026/01/foo.webp' ),
+	'Optimole URL unwrapped to origin'
+);
+assert_eq( 'https://example.com/wp-content/uploads/a.jpg', xfw_strip_cdn_image_url( 'https://i2.wp.com/example.com/wp-content/uploads/a.jpg?resize=800%2C600&ssl=1' ), 'Jetpack Photon URL unwrapped to origin' );
+assert_eq( 'https://example.com/a.jpg', xfw_strip_cdn_image_url( 'https://example.com/a.jpg' ), 'non-CDN URL unchanged' );
+
+assert_eq( true, xfw_is_choice_placeholder( '1. kategória' ), '"1. kategória" is an option placeholder' );
+assert_eq( true, xfw_is_choice_placeholder( 'Egyedi választás' ), '"Egyedi választás" is an option placeholder' );
+assert_eq( true, xfw_is_choice_placeholder( 'fehér+SPIRIT 16 grafit szövet vagy MANILA 16' ), '"… vagy …" list is an option placeholder' );
+assert_eq( false, xfw_is_choice_placeholder( 'Bársony' ), 'real material is not a placeholder' );
+assert_eq( 'fehér/matt fehér', xfw_format_feed_color( 'fehér | matt fehér' ), 'custom attribute " | " separator becomes "/"' );
+assert_eq( 'fekete/arany', xfw_format_feed_color( 'fekete, arany' ), 'taxonomy ", " separator becomes "/"' );
+assert_eq( '', xfw_format_feed_color( 'transzparens | fehér | fekete | cappuccino' ), 'more than 3 colors = selectable list, dropped' );
+assert_eq( 'Bézs, Cloud 03', xfw_format_feed_attr_value( 'Bézs, Cloud 03' ), 'short material value kept' );
+assert_eq( '', xfw_format_feed_attr_value( '2. kategória' ), 'price-group material placeholder dropped' );
+assert_eq( '', xfw_format_feed_attr_value( 'tölgy | dió' ), 'multi-choice " | " list dropped' );
+
+$utc = new DateTimeZone( 'UTC' );
+assert_eq( '', xfw_sale_effective_range( 1767225600, 0, $utc ), 'open-ended sale (no end date) emits no effective date (no invented +30 days)' );
+assert_eq( '2026-01-01T00:00:00+00:00/2026-01-31T00:00:00+00:00', xfw_sale_effective_range( 1767225600, 1769817600, $utc ), 'sale with start and end' );
+assert_eq( '2026-01-10T00:00:00+00:00/2026-01-31T00:00:00+00:00', xfw_sale_effective_range( 0, 1769817600, $utc, 1768003200 ), 'sale with only an end date starts now' );
+assert_eq( '', xfw_sale_effective_range( 1769817600, 1767225600, $utc ), 'end before start rejected' );
+
+assert_eq( array( 'price' => '300000 HUF', 'sale' => '250000 HUF', 'has_sale' => true ), xfw_resolve_sale_prices( 300000.0, 250000.0, true, false, 'HUF' ), 'sale price emitted normally' );
+assert_eq( array( 'price' => '250000 HUF', 'sale' => '', 'has_sale' => false ), xfw_resolve_sale_prices( 300000.0, 250000.0, true, true, 'HUF' ), 'sale prices disabled: price = current (sale) price, no sale_price' );
+assert_eq( array( 'price' => '300000 HUF', 'sale' => '', 'has_sale' => false ), xfw_resolve_sale_prices( 300000.0, 300000.0, false, true, 'HUF' ), 'sale prices disabled, not on sale: price = regular price' );
+assert_eq( array( 'price' => '100000 HUF', 'sale' => '', 'has_sale' => false ), xfw_resolve_sale_prices( 100000.2, 99999.8, true, false, 'HUF' ), 'sale that rounds to the same HUF price is not a sale' );
+
+$bs = array( 'fallback_brand' => 'Art President', 'use_fallback_brand_google' => false );
+assert_eq( array( 'google' => '', 'meta' => 'Art President', 'manufacturer' => 'Art President' ), xfw_resolve_brand_fields( '', $bs ), 'no brand term: Meta/Árukereső fallback, Google empty when fallback disabled' );
+assert_eq( array( 'google' => 'Vox', 'meta' => 'Vox', 'manufacturer' => 'Vox' ), xfw_resolve_brand_fields( 'Vox', $bs ), 'real brand term used everywhere' );
+$bs_ovr = $bs + array( 'override_brand' => true, 'brand_override_value' => 'Saját Márka', 'override_manufacturer' => true, 'manufacturer_override_value' => 'Gyártó Kft.' );
+assert_eq( array( 'google' => 'Saját Márka', 'meta' => 'Saját Márka', 'manufacturer' => 'Gyártó Kft.' ), xfw_resolve_brand_fields( 'Vox', $bs_ovr ), 'brand & manufacturer overrides beat real brand terms' );
+assert_eq( array( 'google' => 'Vox', 'meta' => 'Vox', 'manufacturer' => 'Gyártó Kft.' ), xfw_resolve_brand_fields( 'Vox', $bs + array( 'override_manufacturer' => true, 'manufacturer_override_value' => 'Gyártó Kft.' ) ), 'manufacturer override is independent of brand' );
+assert_eq( array( 'google' => 'Art President', 'meta' => 'Art President', 'manufacturer' => 'Vox' ), xfw_resolve_brand_fields( 'Vox', $bs + array( 'override_brand' => true, 'brand_override_value' => '' ) ), 'enabled brand override with empty value uses fallback brand' );
+
+assert_eq( true, xfw_resolve_express( 'category', true, false, null ), 'express by category' );
+assert_eq( false, xfw_resolve_express( 'stock', true, false, null ), 'stock mode: unmanaged stock is not express' );
+assert_eq( true, xfw_resolve_express( 'stock', false, true, 3 ), 'stock mode: managed stock > 0 is express' );
+assert_eq( false, xfw_resolve_express( 'category_and_stock', true, true, 0 ), 'category_and_stock: needs stock' );
+assert_eq( true, xfw_resolve_express( 'category_or_stock', false, true, 1 ), 'category_or_stock: stock alone is enough' );
+
+assert_eq( 'Ágyak', xfw_pick_label_category( array( 'Bútorok', 'Ágyak', 'Kontinentális ágyak' ), 2 ), 'custom_label_0 second level' );
+assert_eq( 'Lámpák', xfw_pick_label_category( array( 'Lámpák' ), 2 ), 'custom_label_0 falls back to deepest available level' );
+assert_eq( 'Bútorok', xfw_pick_label_category( array( 'Bútorok', 'Ágyak' ), 1 ), 'custom_label_0 top level' );
 
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit( $failed > 0 ? 1 : 0 );

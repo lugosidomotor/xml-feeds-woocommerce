@@ -33,6 +33,7 @@ jobs:
         run: |
           php -l xml-feeds-woocommerce.php
           php -l includes/helpers.php
+          php -l uninstall.php
           php -l tests/helpers.test.php
 
       - name: Run unit tests

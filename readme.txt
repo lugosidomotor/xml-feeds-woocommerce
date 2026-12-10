@@ -6,7 +6,7 @@ Tested up to: 6.7
 Requires PHP: 8.0
 WC requires at least: 7.0
 WC tested up to: 11.3
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -38,6 +38,13 @@ Zero-dependency WooCommerce XML feed generator for Google Merchant Center, Meta 
 6. Copy the generated static XML URLs into Google Merchant Center, Meta Commerce Manager, and Árukereső.
 
 == Changelog ==
+
+= 1.2.0 =
+* New toggles: override every product's brand (Google & Meta), override every product's manufacturer (Árukereső), disable sale prices in every feed.
+* Category Mapping table (Google taxonomy ID, Árukereső category, "Never primary") with inheritance.
+* Hungarian-aware Google taxonomy matching (compound head nouns, plurals, word-end boundaries, refinement, outdoor branch).
+* Per-product error isolation, stalled-run watchdog, lost-lock detection, per-channel stale notices.
+* Second daily run, stock-based express detection, custom_label_0 level setting, image-CDN URL unwrapping, uninstall cleanup.
 
 = 1.1.0 =
 * Hardened WebP-to-JPEG cache against infinite defer loops (pre-run capability check, negative `.fail` markers, defer cap, Imagick `webp:[0]` + GD pixel guard).
