@@ -30,10 +30,11 @@ Heavy all-in-one WooCommerce feed plugins often ship bloated admin interfaces, l
 **XML Feeds for WooCommerce** takes a clean, deterministic engineering approach:
 
 - **Three channels from one single-pass batch run** — produces static `google.xml`, `facebook.xml`, and `arukereso.xml` files directly under `wp-content/uploads/xml-feeds/`.
-- **Zero external dependencies** — 2 PHP files (`xml-feeds-woocommerce.php` + `includes/helpers.php`), no Composer packages, no SaaS lock-in, zero frontend DB overhead.
+- **Zero external dependencies** — 3 PHP files (`xml-feeds-woocommerce.php`, `includes/helpers.php`, `uninstall.php`), no Composer packages, no SaaS lock-in, zero frontend DB overhead.
 - **Bounded WebP → JPEG cache** — checks Imagick/GD WebP support upfront, converts local `.webp` attachments once (alpha-flattened onto `#FFFFFF`, validated via `getimagesize()`), caches them as `<attachment_id>-<mtime>-<filesize>.jpg`, and writes `.fail` markers for corrupt files so runs never stall in defer loops.
 - **Per-channel safety gates** — runs in `50`-parent batches via Action Scheduler with atomic SQL `INSERT IGNORE` + CAS locking, snapshotted `manifest.json` settings, streaming `XMLReader` validation (`LIBXML_NONET`), per-channel `>70%` drop guards, and independent atomic `rename()` publication so one failing channel never blocks healthy channels.
-- **Clean, verified data** — word-boundary Google Product Taxonomy matching (`taxonomy-with-ids.en-US.txt`), strict GS1 Mod-10 GTIN validation (opt-in SKU lookup), `sale_price_effective_date`, physical dimensions, `custom_label_0..3`, and Árukereső `<attributes>` + `Free` shipping.
+- **Clean, verified data** — per-category Google taxonomy / Árukereső category mapping with inheritance, a Hungarian-aware taxonomy matcher (compound head nouns, plurals, word-end boundaries), strict GS1 Mod-10 GTIN validation (opt-in SKU lookup), `sale_price_effective_date`, physical dimensions, `custom_label_0..3`, and Árukereső `<attributes>` + `Free` shipping.
+- **One-click overrides** — override every product's brand (Google & Meta), every product's manufacturer (Árukereső), or disable sale prices in every feed (price = current price).
 - **DST-safe nightly scheduling** — recalculates the next run daily in WordPress's configured site timezone (`wp_timezone()`).
 - **WooCommerce HPOS ready** — declares `custom_order_tables` compatibility and `Requires Plugins: woocommerce`.
 
@@ -71,7 +72,7 @@ Heavy all-in-one WooCommerce feed plugins often ship bloated admin interfaces, l
 3. **Per-Channel `XMLReader` Validation & Counting** — Every assembled channel file is parsed end-to-end with `XMLReader` (`LIBXML_NONET`) and counted directly from emitted XML nodes.
 4. **Per-Channel `>70%` Drop Guard** — Protects Google, Meta, and Árukereső independently (`>= 20` previous offers) unless explicitly overridden from WP Admin.
 5. **Independent Atomic `rename()` Swap** — Each passing channel swaps atomically into place; any failing channel preserves its previous live XML and logs an admin notice without blocking the others.
-6. **Stale-Feed & Recovery Controls** — Displays a WP Admin notice if no publish has succeeded in 36 hours, reports skip-reason counts, and includes a one-click **Abort / Reset Stuck Run** control.
+6. **Stale-Feed & Recovery Controls** — Per-channel 36-hour stale notices, per-product error isolation (failing product IDs listed), a stalled-run watchdog, lost-lock detection, skip-reason counts, and a one-click **Abort / Reset Stuck Run** control.
 
 ---
 
@@ -81,11 +82,11 @@ Heavy all-in-one WooCommerce feed plugins often ship bloated admin interfaces, l
 | :--- | :---: | :---: | :---: |
 | Format | RSS 2.0 (`g:` namespace) | RSS 2.0 (`g:` namespace) | `<products><product>` (HUF) |
 | Simple & Variable Products | Yes (`item_group_id`) | Yes (`item_group_id`) | Yes (per offer ID) |
-| Regular, Sale & Effective Dates | Yes | Yes | Gross + Net (`net_price`) |
+| Regular, Sale & Effective Dates | Yes (or off via toggle) | Yes (or off via toggle) | Current gross + net (`net_price`) |
 | GS1 Mod-10 GTIN Validation | Yes + `identifier_exists=no` | Yes | `<ean_code>` (UPC-A padded) |
 | Opt-in MPN (`SKU`) | `g:mpn` | `g:mpn` | `<ProductNumber>` |
 | Physical Dimensions & Weight | Yes (`cm`/`in`, `kg`/`g`/`lb`/`oz`) | — | Via `<attributes>` |
-| Official Google Taxonomy IDs | Numeric IDs | Numeric IDs | Breadcrumb `<category>` |
+| Official Google Taxonomy IDs | Mapping + matcher | Mapping + matcher | Mapped or breadcrumb `<category>` |
 | Local WebP → JPEG Cache | Original URLs kept | **Auto JPEG cache** | Reuses JPEG cache |
 | Custom Labels / Shipping | `custom_label_0..3` | `custom_label_0..3` | `delivery_time` & `Free` |
 
@@ -103,7 +104,7 @@ php -l xml-feeds-woocommerce.php
 php -l includes/helpers.php
 php -l tests/helpers.test.php
 
-# 2. Run unit test suite (75+ assertions: GTIN Mod-10 + restricted prefixes, taxonomy regressions, entity decoding, XML safety, tiers, units)
+# 2. Run unit test suite (170+ assertions: GTIN Mod-10 + restricted prefixes, Hungarian taxonomy regressions from a real catalogue, shortcodes, CDN URLs, sale/brand/express logic, XML safety, tiers, units)
 php tests/helpers.test.php
 
 # 3. Build the installable WordPress plugin ZIP

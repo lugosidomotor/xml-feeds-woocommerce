@@ -4,6 +4,36 @@ All notable changes to **XML Feeds for WooCommerce** are documented in this file
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-10
+
+### Added
+- **Brand override toggle:** one value for every product's Google & Meta `g:brand` (ignores brand terms; empty value falls back to Fallback Brand).
+- **Manufacturer override toggle:** one value for every product's Árukereső `<manufacturer>`, independent of the brand override.
+- **Disable sale prices toggle:** no `g:sale_price` / `g:sale_price_effective_date` in any feed; `g:price` is the current active price (sale or regular). Árukereső always uses the current price. `custom_label_2` keeps the real On Sale / Regular state for segmentation.
+- **Category Mapping table** (WooCommerce → XML Feeds): per shop category Google taxonomy ID, Árukereső category text and a "Never primary" flag, inherited by subcategories, snapshotted per run, with `max_input_vars` truncation protection.
+- Optional **second daily run** (e.g. 14:00, before Árukereső's 16:00 download).
+- **Express detection modes:** express category, managed stock > 0 (per variation), or both / either.
+- `custom_label_0` category level setting (default: second level, e.g. "Ágyak" instead of "Bútorok" for everything).
+- Image-CDN unwrapping (Optimole, Jetpack Photon) so feeds use stable origin URLs (on by default).
+- `uninstall.php`: removes options, scheduled actions and staging files; keeps published XML + JPEG cache unless `XFW_UNINSTALL_DELETE_FILES` is defined.
+
+### Fixed
+- **Google taxonomy matching rewritten for Hungarian:** head nouns are matched at the END of compounds with plural suffixes (étkező**szék**, fali**polc**, szalon**kanapé**, mosdó**szekrény**, Lámp**ák**, Ülőgarnitúr**ák**, Tük**rök**), English words need both word boundaries (no more `rug`→"rugós", `table`→"tablet", `tükör`→"tükörfényes"), vanities are matched before sinks, generic matches ("forgószék") can be refined by a specific category ("Forgó étkezőszékek"), "kerti/kültéri" maps furniture to the specific Outdoor Furniture branch only, and more specific IDs are used (5886, 6499, 500064, 2249/2524/6073/4636, 6372, 447, 448, 4195, 6360, 5708, 602, 721, 4452…). On the reference catalogue (2,584 offers) the default "Furniture" fallback dropped from 59 parents to 2 and ~140 clearly wrong IDs were corrected.
+- **Primary category selection** skips "never primary" and express/merchandising categories (e.g. "Azonnal elvihető bútorok") and prefers mapped categories; this fixes `product_type`, Árukereső `category`, `custom_label_0` and the Google ID.
+- **Per-product error isolation:** one throwing product is skipped and logged (shown in admin with product IDs) instead of stalling the whole run; any uncaught batch error aborts the run cleanly.
+- **Stalled-run watchdog:** a run with no progress for 30 minutes and no queued batch is auto-reset (admin warning shown meanwhile).
+- **Lock refresh** now detects a lost/stolen lock and stops the run.
+- `sale_price_effective_date` no longer invents a +30-day end for open-ended sales (prevented price mismatches after 30 days).
+- Variant attributes: "Kárpit kategória" / "1. kategória" no longer becomes `g:material`; custom-attribute `" | "` separators become `/`; option lists (more than 3 colors, "Választható színek", "… vagy …") are dropped; variations now inherit fixed parent attributes such as "Ágy mérete" as `g:size`.
+- Stale-feed notice is **per channel** (a blocked Google feed is no longer hidden by a healthy Meta publish); feed table shows per-channel last publish time.
+- Abort button now cancels pending batch actions with any arguments; WP-Cron fallback uses `wp_unschedule_hook()`.
+- Description cleaner keeps ordinary bracketed text such as "[cm]" / "[2 db]" and strips only real shortcode tags (WordPress, Flatsome, page builders).
+- WebP detection also checks the attachment MIME type, not only the URL extension.
+- `MAX_DEFERS_PER_RUN` renamed to `MAX_DEFERS_PER_BATCH` (it always was per batch).
+
+### Changed
+- `use_fallback_brand_google` now defaults to on for new installs (saved settings are untouched).
+
 ## [1.1.0] - 2026-12-08
 
 ### Fixed

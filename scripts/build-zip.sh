@@ -11,6 +11,7 @@ rm -rf "${DIST_DIR}"
 mkdir -p "${STAGE_DIR}/includes"
 
 cp "${ROOT_DIR}/xml-feeds-woocommerce.php" "${STAGE_DIR}/"
+cp "${ROOT_DIR}/uninstall.php" "${STAGE_DIR}/"
 cp "${ROOT_DIR}/includes/helpers.php" "${STAGE_DIR}/includes/"
 cp "${ROOT_DIR}/readme.txt" "${STAGE_DIR}/"
 cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/"
