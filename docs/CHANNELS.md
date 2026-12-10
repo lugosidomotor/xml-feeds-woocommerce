@@ -1,6 +1,6 @@
 # Channel Specifications, Cron & CDN Caching Guide
 
-This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce v1.2.0**, how the bounded local WebP-to-JPEG cache operates, how to run Action Scheduler via OS cron, and how to configure Cloudflare caching.
+This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce v1.3.0**, how the bounded local WebP-to-JPEG cache operates, how to run Action Scheduler via OS cron, and how to configure Cloudflare caching.
 
 ---
 
@@ -67,7 +67,7 @@ This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce
 | `<identifier>` | Product / variation ID |
 | `<manufacturer>` | **Manufacturer override** value for every product when enabled; otherwise brand taxonomy term, otherwise the non-empty Fallback Brand |
 | `<name>` | Clean product title (`max 150 chars`) |
-| `<category>` | **Category Mapping** Árukereső category of the primary category or its ancestors; otherwise the primary category breadcrumb |
+| `<category>` | 1) **Category Mapping** Árukereső category of the primary category or its ancestors; 2) (default `auto`) the official Árukereső category path for the detected product type, refined by product name (e.g. `Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőszék`, `Bútor, lakberendezés > Kárpitozott bútorok > Sarokgarnitúra`, `Otthon és kert > Otthoni kellék > Tükör`); 3) the primary category breadcrumb |
 | `<product_url>` | Product / variation permalink |
 | `<price>` | Gross current (active) price, rounded integer HUF — never a separate sale price |
 | `<net_price>` | Net active price (`wc_get_price_excluding_tax`, rounded integer HUF) |

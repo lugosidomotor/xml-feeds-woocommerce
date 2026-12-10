@@ -4,6 +4,13 @@ All notable changes to **XML Feeds for WooCommerce** are documented in this file
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-10
+
+### Added
+- **Default Árukereső categories:** when a shop category has no Árukereső category in Category Mapping, `<category>` is now filled with the official Árukereső category path (Department > Group > Category, generated from Árukereső's official category tree export) for the resolved Google taxonomy ID, refined by product name/breadcrumb — e.g. `Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőszék`, `… > Kárpitozott bútorok > Sarokgarnitúra` vs `… > Kanapé`, `Irodatechnika > Irodabútorok és székek > Forgófotel`, `Otthon és kert > Világítástechnika > Fürdőszobai lámpa`, `Építkezés, felújítás > Szaniterek, csaptelepek > Mosdó, kézmosó`. On the reference catalogue this replaces 250 shop breadcrumbs (many ending in model names) with 40 official Árukereső categories; only items without a detected type keep the breadcrumb.
+- Setting **Árukereső `<category>` when not set in Category Mapping**: `auto` (default) or the shop breadcrumb. The mapping table shows the automatic value as a placeholder.
+- README/readme notice: built for the author's own store; custom implementations via [lugosidomotor.hu](https://lugosidomotor.hu).
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

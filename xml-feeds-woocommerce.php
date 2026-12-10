@@ -3,7 +3,7 @@
  * Plugin Name: XML Feeds for WooCommerce
  * Plugin URI: https://github.com/lugosidomotor/xml-feeds-woocommerce
  * Description: Lightweight, zero-dependency XML product feed generator for WooCommerce (Google Merchant Center, Meta/Facebook Catalog with local WebP-to-JPEG cache, and Árukereső).
- * Version: 1.2.0
+ * Version: 1.3.0
  * Author: Dömötör Lugosi
  * Author URI: https://github.com/lugosidomotor
  * Requires at least: 6.0
@@ -24,7 +24,7 @@ require_once __DIR__ . '/includes/helpers.php';
 
 final class XFW_XML_Feeds_Plugin {
 
-	public const VERSION              = '1.2.0';
+	public const VERSION              = '1.3.0';
 	public const BATCH_SIZE           = 50;
 	public const MAX_WEBP_PER_BATCH   = 25;
 	public const MAX_DEFERS_PER_BATCH = 10;
@@ -127,6 +127,7 @@ final class XFW_XML_Feeds_Plugin {
 			'default_google_cat_id'        => '436',
 			'label0_depth'                 => 2,
 			'exclude_express_from_primary' => true,
+			'arukereso_category_source'    => 'auto', // 'auto' (default Árukereső category from product type) | 'breadcrumb'
 			'free_shipping_threshold'      => 800000,
 			'express_mode'                 => 'category', // 'category' | 'stock' | 'category_and_stock' | 'category_or_stock'
 			'express_slugs'                => 'azonnal,expressz,raktar',
@@ -153,6 +154,9 @@ final class XFW_XML_Feeds_Plugin {
 			$merged['express_mode'] = 'category';
 		}
 		$merged['label0_depth'] = max( 1, min( 4, (int) $merged['label0_depth'] ) );
+		if ( ! in_array( $merged['arukereso_category_source'], array( 'auto', 'breadcrumb' ), true ) ) {
+			$merged['arukereso_category_source'] = 'auto';
+		}
 		return $merged;
 	}
 
@@ -479,6 +483,9 @@ final class XFW_XML_Feeds_Plugin {
 	 *
 	 * Google ID: explicit mapping on the primary category or its ancestors (then on other categories),
 	 * otherwise the Hungarian-aware regex matcher on product name + breadcrumb, otherwise the default ID.
+	 *
+	 * Árukereső category: explicit mapping, otherwise (source "auto") the official Árukereső category path derived
+	 * from the resolved Google ID + product name, otherwise the primary category breadcrumb.
 	 */
 	private function category_info( WC_Product $parent, array $settings, array $cat_map ): array {
 		$all_cats = wp_get_post_terms( $parent->get_id(), 'product_cat' );
@@ -595,21 +602,26 @@ final class XFW_XML_Feeds_Plugin {
 		$breadcrumb = ! empty( $path_names ) ? xfw_decode_plain( implode( ' > ', $path_names ), 750 ) : 'Products';
 		$label_cat  = ! empty( $path_names ) ? xfw_decode_plain( xfw_pick_label_category( $path_names, (int) ( $settings['label0_depth'] ?? 2 ) ), 100 ) : 'Products';
 		$default_id = (string) preg_replace( '/\D+/', '', (string) ( $settings['default_google_cat_id'] ?? '436' ) );
+		$name_plain = xfw_decode_plain( $parent->get_name() );
 		if ( '' !== $mapped_g ) {
 			$google_cat_id = $mapped_g;
 		} else {
 			$google_cat_id = xfw_match_google_taxonomy_id(
 				$breadcrumb,
-				xfw_decode_plain( $parent->get_name() ),
+				$name_plain,
 				'' !== $default_id ? $default_id : '436'
 			);
+		}
+		$ak_category = $mapped_a;
+		if ( '' === $ak_category && 'breadcrumb' !== ( $settings['arukereso_category_source'] ?? 'auto' ) ) {
+			$ak_category = xfw_arukereso_default_category( $google_cat_id, $name_plain, $breadcrumb );
 		}
 
 		return array(
 			'breadcrumb'         => $breadcrumb,
 			'label_category'     => $label_cat,
 			'google_cat_id'      => $google_cat_id,
-			'arukereso_category' => '' !== $mapped_a ? $mapped_a : $breadcrumb,
+			'arukereso_category' => '' !== $ak_category ? $ak_category : $breadcrumb,
 			'is_express'         => xfw_slug_matches_express( $all_slugs, $express_keywords ),
 		);
 	}
@@ -2140,6 +2152,7 @@ final class XFW_XML_Feeds_Plugin {
 			'default_google_cat_id'        => (string) preg_replace( '/\D+/', '', (string) ( $_POST['default_google_cat_id'] ?? '436' ) ),
 			'label0_depth'                 => max( 1, min( 4, (int) ( $_POST['label0_depth'] ?? 2 ) ) ),
 			'exclude_express_from_primary' => ! empty( $_POST['exclude_express_from_primary'] ),
+			'arukereso_category_source'    => ( 'breadcrumb' === sanitize_key( (string) ( $_POST['arukereso_category_source'] ?? 'auto' ) ) ) ? 'breadcrumb' : 'auto',
 			'free_shipping_threshold'      => max( 0, (int) ( $_POST['free_shipping_threshold'] ?? 0 ) ),
 			'express_mode'                 => $express_mode,
 			'express_slugs'                => $this->post_text( 'express_slugs' ),
@@ -2463,7 +2476,13 @@ final class XFW_XML_Feeds_Plugin {
 										<?php endforeach; ?>
 									</select>
 								</label><br />
-								<label style="display:inline-block;margin-top:6px;"><input type="checkbox" name="exclude_express_from_primary" value="1" <?php checked( ! empty( $settings['exclude_express_from_primary'] ) ); ?> /> Never use express/merchandising categories (matching the express slug keywords below) as a product's primary category when it has another category</label>
+								<label style="display:inline-block;margin-top:6px;"><input type="checkbox" name="exclude_express_from_primary" value="1" <?php checked( ! empty( $settings['exclude_express_from_primary'] ) ); ?> /> Never use express/merchandising categories (matching the express slug keywords below) as a product's primary category when it has another category</label><br />
+								<label style="display:inline-block;margin-top:6px;">Árukereső <code>&lt;category&gt;</code> when not set in Category Mapping:
+									<select name="arukereso_category_source">
+										<option value="auto" <?php selected( $settings['arukereso_category_source'], 'auto' ); ?>>Official Árukereső category from product type (e.g. Bútor, lakberendezés &gt; Konyhabútorok, étkezőbútorok &gt; Étkezőszék) — recommended</option>
+										<option value="breadcrumb" <?php selected( $settings['arukereso_category_source'], 'breadcrumb' ); ?>>Shop category breadcrumb (e.g. Bútorok &gt; Székek &gt; Hajlított székek)</option>
+									</select>
+								</label>
 							</td>
 						</tr>
 						<tr>
@@ -2525,7 +2544,7 @@ final class XFW_XML_Feeds_Plugin {
 				<h2 style="margin-top:0;">Category Mapping</h2>
 				<p>
 					Set the Google product category (numeric ID) and the Árukereső category per shop category. Subcategories inherit from their parent when left empty.
-					Empty rows fall back to automatic detection from the product name and category path (shown as <em>auto</em>).
+					Empty rows fall back to automatic detection from the product name and category path (shown as <em>auto</em>); the automatic Árukereső category is picked per product from its detected type, so the value shown here is only indicative.
 					<strong>Map the specific type categories</strong> (e.g. <em>Ágyak</em>, <em>Székek</em>, <em>Fotelek</em>) rather than a catch-all parent such as <em>Bútorok</em>: a parent's mapping applies to every subcategory and replaces automatic detection for all of them.
 					Tick <strong>Never primary</strong> for merchandising/collection categories (e.g. <em>Azonnal elvihető bútorok</em>, <em>Bútor kollekciók</em> — subcategories included) so the product's real type category is used for <code>product_type</code>, <code>custom_label_0</code> and Árukereső <code>category</code>.
 					Google IDs: <a href="https://www.google.com/basepages/producttype/taxonomy-with-ids.en-US.txt" target="_blank" rel="noopener">official taxonomy list</a>.
@@ -2577,7 +2596,17 @@ final class XFW_XML_Feeds_Plugin {
 											<input type="text" inputmode="numeric" pattern="[0-9]*" list="xfw-gtax" name="xfw_cat[<?php echo (int) $tid; ?>][g]" value="<?php echo esc_attr( $own_g ); ?>" placeholder="<?php echo esc_attr( ( '' !== $par_g ? 'inherits ' : 'auto ' ) . $auto_g ); ?>" style="width:110px;" />
 											<br /><span style="font-size:11px;color:<?php echo '' !== $own_g ? '#047857' : '#777'; ?>;"><?php echo esc_html( ( '' !== $own_g ? '' : ( '' !== $par_g ? 'inherited: ' : 'auto: ' ) ) . ( $gt_labels[ $eff_g ] ?? ( 'ID ' . $eff_g ) ) ); ?></span>
 										</td>
-										<td><input type="text" name="xfw_cat[<?php echo (int) $tid; ?>][a]" value="<?php echo esc_attr( $own_a ); ?>" placeholder="<?php echo esc_attr( '' !== $par_a ? $par_a : $row['path'] ); ?>" style="width:100%;" maxlength="250" /></td>
+										<?php
+										$auto_a = '';
+										if ( '' === $par_a && 'breadcrumb' !== $settings['arukereso_category_source'] ) {
+											$auto_a = xfw_arukereso_default_category( $eff_g, xfw_decode_plain( $t->name ), $row['path'] );
+										}
+										$eff_a = '' !== $own_a ? $own_a : ( '' !== $par_a ? $par_a : ( '' !== $auto_a ? $auto_a : $row['path'] ) );
+										?>
+										<td>
+											<input type="text" name="xfw_cat[<?php echo (int) $tid; ?>][a]" value="<?php echo esc_attr( $own_a ); ?>" placeholder="<?php echo esc_attr( $eff_a ); ?>" style="width:100%;" maxlength="250" />
+											<br /><span style="font-size:11px;color:<?php echo '' !== $own_a ? '#047857' : '#777'; ?>;"><?php echo esc_html( '' !== $own_a ? 'set' : ( '' !== $par_a ? 'inherited' : ( '' !== $auto_a ? 'auto (per product type; products may differ)' : 'shop breadcrumb' ) ) ); ?></span>
+										</td>
 										<td style="text-align:center;">
 											<input type="checkbox" name="xfw_cat[<?php echo (int) $tid; ?>][x]" value="1" <?php checked( ! empty( $m['x'] ) ); ?> />
 											<?php if ( $par_x ) : ?><br /><span style="font-size:11px;color:#777;">inherited</span><?php elseif ( $is_merch ) : ?><br /><span style="font-size:11px;color:#777;">auto (express)</span><?php endif; ?>

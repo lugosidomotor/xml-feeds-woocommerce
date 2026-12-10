@@ -298,5 +298,62 @@ assert_eq( 'Ágyak', xfw_pick_label_category( array( 'Bútorok', 'Ágyak', 'Kont
 assert_eq( 'Lámpák', xfw_pick_label_category( array( 'Lámpák' ), 2 ), 'custom_label_0 falls back to deepest available level' );
 assert_eq( 'Bútorok', xfw_pick_label_category( array( 'Bútorok', 'Ágyak' ), 1 ), 'custom_label_0 top level' );
 
+// ---------------------------------------------------------------------------
+// 7. Default Árukereső categories (official Árukereső category tree, refined by product name)
+// ---------------------------------------------------------------------------
+$akp = xfw_arukereso_category_paths();
+assert_eq( 'Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőszék', xfw_arukereso_default_category( '5886', 'BONITO forgószék' ), 'Árukereső default returns the official full path (Department > Group > Category)' );
+assert_eq( 'Otthon és kert > Otthoni kellék > Tükör', xfw_arukereso_default_category( '595', 'Bianca LED-es tükör' ), 'Árukereső default: mirror full path' );
+$ak_cases = array(
+	array( 'Ágy, ágykeret', '505764', 'Chloé 90x200 cm', 'bed' ),
+	array( 'Matrac', '2696', 'Pescara bonell rugós matrac', 'mattress' ),
+	array( 'Matracvédő', '4452', 'Majestic vízálló matracvédő', 'mattress protector' ),
+	array( 'Ágytakaró', '569', 'Ágytakaró 220x240', 'bedspread' ),
+	array( 'Takaró, pléd', '569', 'Kötött pléd', 'throw blanket' ),
+	array( 'Étkezőszék', '443', 'ARDEN szék, barna kárpit-dió', 'generic chair -> Étkezőszék' ),
+	array( 'Fotel és ülőke', '6499', 'LORI füles fotel', 'armchair' ),
+	array( 'Fotel és ülőke', '458', 'MALMO puff', 'pouf -> Fotel és ülőke' ),
+	array( 'Sarokgarnitúra', '460', 'Simona sarokkanapé, Touch 100', 'corner sofa -> Sarokgarnitúra' ),
+	array( 'Sarokgarnitúra', '460', 'Alberta sarokgarnitúra, jobbos', 'sarokgarnitúra -> Sarokgarnitúra' ),
+	array( 'Kanapé', '460', 'ROSA szalonkanapé, szürke-fekete', 'sofa -> Kanapé' ),
+	array( 'Ülőgarnitúra', '500064', 'Bruno íves sarok, balos heverőelem', 'sectional element -> Ülőgarnitúra' ),
+	array( 'Bárszék', '1463', 'ARIA bárszék', 'bar stool' ),
+	array( 'Forgófotel', '2045', 'AUSTIN irodai forgófotel', 'office armchair -> Forgófotel' ),
+	array( 'Irodai forgószék', '2045', 'BOOM irodai szék', 'office chair -> Irodai forgószék' ),
+	array( 'Étkezőasztal', '4355', 'Bővíthető étkezőasztal', 'dining table' ),
+	array( 'Bárasztal', '4355', 'TREVIR bárasztal, fehér márvány', 'bar table -> Bárasztal' ),
+	array( 'Gamer asztal', '4191', 'SHIFT elektromos gamer asztal', 'gamer desk' ),
+	array( 'Íróasztal, számítógépasztal', '4191', 'NORS íróasztal', 'desk' ),
+	array( 'Cipősszekrény', '6356', 'Cipősszekrény GAL P01', 'shoe cabinet' ),
+	array( 'Előszobafal', '6356', 'Home előszobafal, Green Stone', 'hall wall unit' ),
+	array( 'Mosdópult', '2081', 'Wotan tölgy mosdópult 120 cm-es', 'vanity top -> Mosdópult' ),
+	array( 'Fürdőszoba bútor', '2081', 'Adel Black 2 fiókos mosdószekrény', 'vanity -> Fürdőszoba bútor' ),
+	array( 'Mosdó, kézmosó', '2886', 'Matt fehér pult mosdó Lena', 'sink' ),
+	array( 'Fürdőszobai csaptelep', '2032', 'Fekete mosdó csaptelep', 'faucet' ),
+	array( 'Fali- és mennyezeti lámpa, csillár', '2249', 'Sofia SI-1 csillár', 'chandelier' ),
+	array( 'Asztali lámpa', '4636', 'Elfa ELL asztali lámpa', 'table lamp' ),
+	array( 'Állólámpa', '4636', 'Lágy fényű állólámpa', 'floor lamp' ),
+	array( 'Kültéri lámpa', '4636', 'Kerti LED lámpa', 'garden lamp -> Kültéri lámpa' ),
+	array( 'Váza', '602', 'Tilla padlóváza', 'vase' ),
+	array( 'Kerti szék', '6828', 'kültéri étkezőszék', 'outdoor chair' ),
+);
+foreach ( $ak_cases as $c ) {
+	assert_eq( $akp[ $c[0] ] ?? 'MISSING PATH ' . $c[0], xfw_arukereso_default_category( $c[1], $c[2] ), 'Árukereső default: ' . $c[3] );
+}
+assert_eq( '', xfw_arukereso_default_category( '436', 'LAMELO Fali panel' ), 'Árukereső default: generic furniture has no default (breadcrumb fallback)' );
+assert_eq( $akp['Fürdőszobai lámpa'], xfw_arukereso_default_category( '4636', 'Juliet BLACK LED lámpa', 'Bútorok > Fürdőszobabútorok > Szerelvények - Lámpák és tükrök' ), 'Árukereső default: lamp in a bathroom category -> Fürdőszobai lámpa' );
+assert_eq( $akp['Előszobabútorok'], xfw_arukereso_default_category( '6356', 'Szekrény GAL P06', 'Bútorok > Előszoba bútorok > Galia Hall' ), 'Árukereső default: cabinet in a hallway category -> Előszobabútorok' );
+foreach ( $akp as $leaf => $full ) {
+	if ( ! preg_match( '/^(Bútor, lakberendezés|Otthon és kert|Irodatechnika|Építkezés, felújítás) > [^>]+?( > [^>]+)?$/u', $full ) || $leaf !== trim( (string) substr( $full, (int) strrpos( $full, '>' ) + 1 ) ) ) {
+		assert_eq( true, false, "Árukereső path table entry is malformed: {$leaf} => {$full}" );
+	}
+}
+foreach ( array_keys( xfw_google_taxonomy_labels() ) as $gid ) {
+	$ak = xfw_arukereso_default_category( (string) $gid, '' );
+	if ( '' !== $ak && ! in_array( $ak, $akp, true ) ) {
+		assert_eq( true, false, "Árukereső default for {$gid} is not in the official path table: {$ak}" );
+	}
+}
+
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit( $failed > 0 ? 1 : 0 );

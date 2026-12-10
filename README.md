@@ -1,3 +1,10 @@
+> [!WARNING]
+> **Saját webáruházra fejlesztve.** Ezt a plugint a saját WooCommerce webáruházam (magyar bútor-webshop) feedjeihez fejlesztettem. A kategóriaszabályok, az alapértékek és az Árukereső-kategóriák ehhez a katalógushoz igazodnak, ezért más boltban alapos tesztelés nélkül ne használd élesben.
+> **Egyedi implementáció:** ha a saját webáruházadra szabott változatra van szükséged, keress bátran a [lugosidomotor.hu](https://lugosidomotor.hu) oldalon keresztül.
+>
+> **Built for my own store.** This plugin was developed for the feeds of my own WooCommerce store (a Hungarian furniture shop). Category rules, defaults and the Árukereső category mapping are tuned to that catalogue — test thoroughly before using it on another store.
+> **Custom implementation:** if you need a version tailored to your shop, feel free to get in touch via [lugosidomotor.hu](https://lugosidomotor.hu).
+
 <p align="center">
   <img src="docs/assets/hero-banner.svg" alt="XML Feeds for WooCommerce" width="100%" />
 </p>
@@ -86,7 +93,7 @@ Heavy all-in-one WooCommerce feed plugins often ship bloated admin interfaces, l
 | GS1 Mod-10 GTIN Validation | Yes + `identifier_exists=no` | Yes | `<ean_code>` (UPC-A padded) |
 | Opt-in MPN (`SKU`) | `g:mpn` | `g:mpn` | `<ProductNumber>` |
 | Physical Dimensions & Weight | Yes (`cm`/`in`, `kg`/`g`/`lb`/`oz`) | — | Via `<attributes>` |
-| Official Google Taxonomy IDs | Mapping + matcher | Mapping + matcher | Mapped or breadcrumb `<category>` |
+| Official Google Taxonomy IDs | Mapping + matcher | Mapping + matcher | Árukereső category names (auto from product type, or mapped) |
 | Local WebP → JPEG Cache | Original URLs kept | **Auto JPEG cache** | Reuses JPEG cache |
 | Custom Labels / Shipping | `custom_label_0..3` | `custom_label_0..3` | `delivery_time` & `Free` |
 
