@@ -4,6 +4,22 @@ All notable changes to **XML Feeds for WooCommerce** are documented in this file
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-28
+
+### Added
+- **Google local product inventory feed** (`uploads/xml-feeds/google-local.xml`, off by default): in-store stock for one Google Business Profile store, for free local listings / "in stock nearby" on Google Search and Maps. Settings → **Google Local Inventory**: store code (exactly as in the Business Profile, case-sensitive, max 64 characters) and the in-store categories (subcategories included), e.g. an "available for immediate pickup" category.
+  - One `<item>` per in-stock offer of those categories with `g:id` (same ID as the primary Google feed), `g:store_code`, `g:availability` and, when stock is managed, `g:quantity` (1–2 = `limited_availability`, 3+ = `in_stock`, 0 = not listed). No price: the primary feed's price applies, so the two can never disagree.
+  - Only offers that pass every primary-feed check (stock, price, image, visibility) are listed, so every local ID exists in the product data.
+  - Never overstates in-store stock:
+    - variations are listed only when they manage their own stock (shared parent stock or unmanaged variations would multiply one physical piece);
+    - managed stock with an unknown quantity is not listed;
+    - offers that drop out (sold, removed, category or store code changed, channel switched off or incomplete, empty catalogue) are reported as explicit `out_of_stock` records for 14 days instead of just disappearing (Google documents `out_of_stock`, not what an empty file does);
+    - an all-sold result is still published (no "keep the previous file" rule, no `>70%` drop guard);
+    - any change to the local settings withdraws the published stock immediately, and a run whose snapshot no longer matches the saved store code/categories does not publish (checked again right before the atomic rename);
+    - a failed withdrawal is logged and shown in the feed table instead of being reported as success.
+  - The store code is validated as typed (not passed through `sanitize_text_field()`, no silent `maxlength` truncation) and an invalid code is reported.
+  - Feed table row, per-channel stale notice and a warning when the channel is on but the store code or categories are missing.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added

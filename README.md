@@ -97,6 +97,8 @@ Heavy all-in-one WooCommerce feed plugins often ship bloated admin interfaces, l
 | Local WebP → JPEG Cache | Original URLs kept | **Auto JPEG cache** | Reuses JPEG cache |
 | Custom Labels / Shipping | `custom_label_0..3` | `custom_label_0..3` | `delivery_time` & `Free` |
 
+**Google local product inventory** (`google-local.xml`, optional): in-store stock for one Google Business Profile store. Pick the in-store categories and enter the store code under *Settings → Google Local Inventory*; every in-stock offer of those categories is listed with `g:id`, `g:store_code`, `g:availability` and `g:quantity`. Add the URL in Merchant Center as a local product inventory data source.
+
 > See [**docs/CHANNELS.md**](docs/CHANNELS.md) for the complete field-by-field mapping, OS cron setup (`wp action-scheduler run`), and Cloudflare Cache Rule configuration.
 
 ---
@@ -111,7 +113,7 @@ php -l xml-feeds-woocommerce.php
 php -l includes/helpers.php
 php -l tests/helpers.test.php
 
-# 2. Run unit test suite (170+ assertions: GTIN Mod-10 + restricted prefixes, Hungarian taxonomy regressions from a real catalogue, shortcodes, CDN URLs, sale/brand/express logic, XML safety, tiers, units)
+# 2. Run unit test suite (260+ assertions: GTIN Mod-10 + restricted prefixes, Hungarian taxonomy regressions from a real catalogue, shortcodes, CDN URLs, sale/brand/express logic, local inventory stock/withdrawal rules, XML safety, tiers, units)
 php tests/helpers.test.php
 
 # 3. Build the installable WordPress plugin ZIP
