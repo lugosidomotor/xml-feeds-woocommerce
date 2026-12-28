@@ -251,8 +251,8 @@ assert_eq( 'Hello world Go', xfw_clean_text( '[ux_banner height="300px"]Hello[/u
 assert_eq( 'Kép leírás', xfw_clean_text( '[caption id="attachment_1" align="alignnone"]Kép leírás[/caption]' ), 'WordPress caption shortcode stripped' );
 
 assert_eq(
-	'https://artpresident.hu/wp-content/uploads/2026/01/foo.webp',
-	xfw_strip_cdn_image_url( 'https://mlcuaxlwduny.i.optimole.com/cb:J-fU~573ef/w:1000/h:981/q:90/f:best/https://artpresident.hu/wp-content/uploads/2026/01/foo.webp' ),
+	'https://shop.example.com/wp-content/uploads/2026/01/foo.webp',
+	xfw_strip_cdn_image_url( 'https://abcd1234wxyz.i.optimole.com/cb:Ab-C~12ab3/w:1000/h:981/q:90/f:best/https://shop.example.com/wp-content/uploads/2026/01/foo.webp' ),
 	'Optimole URL unwrapped to origin'
 );
 assert_eq( 'https://example.com/wp-content/uploads/a.jpg', xfw_strip_cdn_image_url( 'https://i2.wp.com/example.com/wp-content/uploads/a.jpg?resize=800%2C600&ssl=1' ), 'Jetpack Photon URL unwrapped to origin' );
