@@ -42,6 +42,7 @@ final class XFW_XML_Feeds_Plugin {
 	public const AS_GROUP             = 'xml-feeds-woocommerce';
 	public const CHANNELS             = array( 'google', 'facebook', 'arukereso', 'google_local' );
 	public const LOCAL_PUBLISHED_OPT  = 'xfw_local_published';
+	public const LOCAL_MUTEX_OPT      = 'xfw_local_mutex';
 	public const LOCAL_RETENTION      = 1209600; // 14 days of explicit out_of_stock records for withdrawn in-store offers.
 	public const SKIP_KEYS            = array( 'skipped_stock', 'skipped_price', 'skipped_image', 'skipped_type', 'skipped_fb_webp', 'skipped_error' );
 
@@ -1416,7 +1417,13 @@ final class XFW_XML_Feeds_Plugin {
 		$parent_ids = $this->snapshot_parent_ids();
 		if ( empty( $parent_ids ) ) {
 			// No publishable product at all: nothing can be in the store either.
-			$this->retire_local_feed();
+			if ( $this->retire_local_feed() ) {
+				$st = get_option( self::STATE_OPT, array() );
+				if ( is_array( $st ) ) {
+					$st['last_items_google_local'] = 0;
+					update_option( self::STATE_OPT, $st, false );
+				}
+			}
 			$this->release_lock( $run_id );
 			return 'failed';
 		}
@@ -1841,8 +1848,14 @@ final class XFW_XML_Feeds_Plugin {
 			}
 			$local_next = null;
 			if ( $write_ok && 'google_local' === $ch_key ) {
+				$prev_map = $this->local_published_map();
+				if ( null === $prev_map ) {
+					@fclose( $fh );
+					$channel_errors[ $ch_key ] = 'Could not read the list of published in-store offers (database error); previous live feed preserved.';
+					continue;
+				}
 				// Offers listed before but not now are reported out_of_stock (for LOCAL_RETENTION) instead of just vanishing.
-				$local_next = xfw_local_withdrawn( $this->local_published_map(), $local_ids, $local_snap['code'], time(), self::LOCAL_RETENTION );
+				$local_next = xfw_local_withdrawn( $prev_map, $local_ids, $local_snap['code'], time(), self::LOCAL_RETENTION );
 				if ( '' !== $local_next['xml'] ) {
 					$write_ok = $this->fwrite_all( $fh, $local_next['xml'] );
 				}
@@ -1874,21 +1887,37 @@ final class XFW_XML_Feeds_Plugin {
 				continue;
 			}
 
-			if ( 'google_local' === $ch_key && $local_snap !== $this->local_live_config() ) {
-				$channel_errors[ $ch_key ] = 'Local inventory settings changed during this run; it will be published by the next run.';
-				$local_on = false;
-				$this->retire_local_feed();
+			if ( 'google_local' === $ch_key ) {
+				// Final check, publication and map update happen under the same mutex as a withdrawal from a settings
+				// save, so a save can never be overtaken by this run's older inventory.
+				$token = $this->acquire_local_mutex();
+				if ( '' === $token ) {
+					$channel_errors[ $ch_key ] = 'Local inventory is being updated by another request; it will be published by the next run.';
+					continue;
+				}
+				if ( $local_snap !== $this->local_live_config() ) {
+					$channel_errors[ $ch_key ] = 'Local inventory settings changed during this run; it will be published by the next run.';
+					$local_on = false;
+					$this->retire_local_feed( true );
+					$this->release_local_mutex( $token );
+					continue;
+				}
+				if ( ! @rename( $stage_path, $dir . '/' . $ch['file'] ) ) {
+					$this->release_local_mutex( $token );
+					$channel_errors[ $ch_key ] = 'Atomic rename() to live XML path failed.';
+					continue;
+				}
+				if ( null !== $local_next && ! $this->save_local_published_map( $local_next['map'] ) ) {
+					$channel_errors[ $ch_key ] = 'Published, but the list of published in-store offers could not be saved; offers that drop out later may not be reported out_of_stock.';
+				}
+				$this->release_local_mutex( $token );
+				$published_counts[ $ch_key ] = count( array_unique( $local_ids ) ); // In-stock offers; out_of_stock records excluded.
 				continue;
 			}
 
 			if ( ! @rename( $stage_path, $dir . '/' . $ch['file'] ) ) {
 				$channel_errors[ $ch_key ] = 'Atomic rename() to live XML path failed.';
 				continue;
-			}
-
-			if ( 'google_local' === $ch_key && null !== $local_next ) {
-				$this->save_local_published_map( $local_next['map'] );
-				$actual_count = count( array_unique( $local_ids ) ); // In-stock offers; withdrawn out_of_stock records excluded.
 			}
 
 			$published_counts[ $ch_key ] = $actual_count;
@@ -2119,6 +2148,9 @@ final class XFW_XML_Feeds_Plugin {
 		if ( $ts > 0 ) {
 			return $ts;
 		}
+		if ( 'google_local' === $ch_key ) {
+			return 0; // New channel: no pre-1.2.0 runs, and a withdrawal rewrite is not a publish.
+		}
 		$file = $this->feed_dir() . '/' . self::channel_file( $ch_key );
 		return file_exists( $file ) ? (int) filemtime( $file ) : 0;
 	}
@@ -2152,7 +2184,11 @@ final class XFW_XML_Feeds_Plugin {
 	 * request during a long run is seen.
 	 */
 	private function local_live_config(): array {
-		$saved = self::read_option_uncached( self::SETTINGS_OPT );
+		$db_error = false;
+		$saved    = self::read_option_uncached( self::SETTINGS_OPT, $db_error );
+		if ( $db_error ) {
+			return array( 'ready' => false, 'code' => '', 'cats' => array(), 'db_error' => true ); // Never equals a snapshot.
+		}
 		return self::local_config( $this->get_settings( is_array( $saved ) ? $saved : array() ) );
 	}
 
@@ -2160,18 +2196,54 @@ final class XFW_XML_Feeds_Plugin {
 	 * Read an option straight from the database, bypassing the in-request and persistent object caches, so a value
 	 * saved by another request (e.g. WP Admin while `wp action-scheduler run` processes the batches) is seen.
 	 */
-	private static function read_option_uncached( string $name ) {
+	private static function read_option_uncached( string $name, bool &$db_error = false ) {
 		global $wpdb;
-		$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name ) );
+		$raw      = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name ) );
+		$db_error = '' !== (string) $wpdb->last_error;
 		return null === $raw ? null : maybe_unserialize( $raw );
 	}
 
 	/**
 	 * Store/offer pairs published as in-store stock: store_code => [ offer_id => last listed unix ts ].
 	 */
-	private function local_published_map(): array {
-		$map = self::read_option_uncached( self::LOCAL_PUBLISHED_OPT );
+	private function local_published_map(): ?array {
+		$db_error = false;
+		$map      = self::read_option_uncached( self::LOCAL_PUBLISHED_OPT, $db_error );
+		if ( $db_error ) {
+			return null; // Unknown: callers must not treat it as "nothing was published".
+		}
 		return is_array( $map ) ? $map : array();
+	}
+
+	/**
+	 * Short-lived mutex (INSERT IGNORE + compare-and-swap takeover after 60 s) serialising local feed publication and
+	 * withdrawal. Waits up to ~10 s. Returns the owner token, or '' when it could not be acquired.
+	 */
+	private function acquire_local_mutex(): string {
+		global $wpdb;
+		$token = time() . '|' . wp_generate_password( 12, false );
+		for ( $i = 0; $i < 50; $i++ ) {
+			$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCAL_MUTEX_OPT, $token ) );
+			if ( 1 === (int) $wpdb->rows_affected ) {
+				return $token;
+			}
+			$existing = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", self::LOCAL_MUTEX_OPT ) );
+			if ( '' !== $existing && ( time() - (int) strtok( $existing, '|' ) ) > 60 ) {
+				$token = time() . '|' . wp_generate_password( 12, false );
+				$took  = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $token, self::LOCAL_MUTEX_OPT, $existing ) );
+				if ( 1 === (int) $took ) {
+					return $token;
+				}
+			}
+			usleep( 200000 );
+		}
+		return '';
+	}
+
+	private function release_local_mutex( string $token ): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCAL_MUTEX_OPT, $token ) );
+		wp_cache_delete( self::LOCAL_MUTEX_OPT, 'options' );
 	}
 
 	/**
@@ -2180,9 +2252,29 @@ final class XFW_XML_Feeds_Plugin {
 	 * switched off, incomplete or changed, or the catalogue is empty. A deleted file (404) would leave Google showing
 	 * the last fetched stock. Returns false when the live file could not be written.
 	 */
-	private function retire_local_feed(): bool {
+	private function retire_local_feed( bool $mutex_held = false ): bool {
+		$token = '';
+		if ( ! $mutex_held ) {
+			$token = $this->acquire_local_mutex();
+			if ( '' === $token ) {
+				$this->log_local_retire_failure( 'another request holds the local inventory mutex' );
+				return false;
+			}
+		}
+		$ok = $this->retire_local_feed_locked();
+		if ( '' !== $token ) {
+			$this->release_local_mutex( $token );
+		}
+		return $ok;
+	}
+
+	private function retire_local_feed_locked(): bool {
 		$live = $this->feed_dir() . '/' . self::channel_file( 'google_local' );
 		$prev = $this->local_published_map();
+		if ( null === $prev ) {
+			$this->log_local_retire_failure( 'could not read the published offer list (database error)' );
+			return false;
+		}
 		if ( ! file_exists( $live ) && empty( $prev ) ) {
 			return true; // Nothing was ever published.
 		}
@@ -2200,7 +2292,11 @@ final class XFW_XML_Feeds_Plugin {
 			$this->log_local_retire_failure( 'could not write ' . basename( $live ) );
 			return false;
 		}
-		$this->save_local_published_map( $next['map'] );
+		if ( ! $this->save_local_published_map( $next['map'] ) ) {
+			// The file is withdrawn; the stored list still holds the old pairs, so later withdrawals keep reporting them.
+			$this->log_local_retire_failure( 'withdrawn, but the published offer list could not be updated' );
+			return false;
+		}
 		return true;
 	}
 
@@ -2208,10 +2304,14 @@ final class XFW_XML_Feeds_Plugin {
 	 * Persist the published store/offer map. The option cache is dropped first so update_option() compares against
 	 * the database value (another request may have rewritten it) instead of a stale in-request copy.
 	 */
-	private function save_local_published_map( array $map ): void {
+	private function save_local_published_map( array $map ): bool {
 		wp_cache_delete( self::LOCAL_PUBLISHED_OPT, 'options' );
 		wp_cache_delete( 'notoptions', 'options' );
 		update_option( self::LOCAL_PUBLISHED_OPT, $map, false );
+		// update_option() returns false both for "unchanged" and for a failed write: verify against the database.
+		$db_error = false;
+		$stored   = self::read_option_uncached( self::LOCAL_PUBLISHED_OPT, $db_error );
+		return ! $db_error && maybe_serialize( is_array( $stored ) ? $stored : array() ) === maybe_serialize( $map );
 	}
 
 	private function log_local_retire_failure( string $why ): void {
@@ -2391,10 +2491,11 @@ final class XFW_XML_Feeds_Plugin {
 		// Any change to the local inventory set-up (off, incomplete, other store code or categories) withdraws the
 		// published in-store stock right away; the next run publishes the new set.
 		$local_changed = self::local_config( $settings ) !== $local_prev;
+		$withdraw_ok   = true;
 		if ( $local_changed || ! xfw_local_feed_ready( $settings ) ) {
-			$this->retire_local_feed();
+			$withdraw_ok = $this->retire_local_feed();
 		}
-		if ( $local_changed ) {
+		if ( $local_changed && $withdraw_ok ) {
 			// The published count and timestamp describe the old set-up: reset them until the next run.
 			$st = get_option( self::STATE_OPT, array() );
 			if ( is_array( $st ) ) {
@@ -2412,7 +2513,9 @@ final class XFW_XML_Feeds_Plugin {
 		$this->ensure_nightly_scheduled();
 
 		$args = array( 'page' => 'xml-feeds-woocommerce', 'xfw_saved' => 1 );
-		if ( $code_bad ) {
+		if ( ! $withdraw_ok ) {
+			$args['xfw_local_code'] = 'withdraw_failed';
+		} elseif ( $code_bad ) {
 			$args['xfw_local_code'] = 'invalid';
 		} elseif ( $local_changed && xfw_local_feed_ready( $settings ) ) {
 			$args['xfw_local_code'] = 'changed';
@@ -2548,7 +2651,9 @@ final class XFW_XML_Feeds_Plugin {
 				<div class="notice notice-success is-dismissible"><p>Settings saved and nightly schedule updated.</p></div>
 			<?php endif; ?>
 			<?php $local_notice = isset( $_GET['xfw_local_code'] ) && is_string( $_GET['xfw_local_code'] ) ? sanitize_key( $_GET['xfw_local_code'] ) : ''; ?>
-			<?php if ( 'invalid' === $local_notice ) : ?>
+			<?php if ( 'withdraw_failed' === $local_notice ) : ?>
+				<div class="notice notice-error"><p><strong>Settings saved, but the published local inventory could not be withdrawn.</strong> The live <code><?php echo esc_html( self::channel_file( 'google_local' ) ); ?></code> may still list in-store stock — see WooCommerce &rarr; Status &rarr; Logs (source <code><?php echo esc_html( self::AS_GROUP ); ?></code>) and save again.</p></div>
+			<?php elseif ( 'invalid' === $local_notice ) : ?>
 				<div class="notice notice-error"><p><strong>Store code not saved:</strong> it must be 1–64 characters (no control characters), exactly as in your Google Business Profile.</p></div>
 			<?php elseif ( 'changed' === $local_notice ) : ?>
 				<div class="notice notice-info is-dismissible"><p>Local inventory settings changed: the published in-store stock was withdrawn (reported <code>out_of_stock</code>). Click <strong>Generate Feeds Now</strong> to publish the new set, or wait for the next scheduled run.</p></div>

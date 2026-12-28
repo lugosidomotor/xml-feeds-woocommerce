@@ -879,14 +879,16 @@ if ( ! function_exists( 'xfw_resolve_express' ) ) {
 
 if ( ! function_exists( 'xfw_sanitize_store_code' ) ) {
 	/**
-	 * Normalise a Google Business Profile store code for the local inventory feed.
+	 * Validate a Google Business Profile store code for the local inventory feed.
 	 * Store codes are case-sensitive and must match the Business Profile exactly, so only surrounding whitespace
-	 * and control characters are removed. Codes longer than Google's 64-character limit are rejected (''),
-	 * never truncated: a shortened code would silently stop matching the store.
+	 * is removed. Codes with control characters or invalid UTF-8, or longer than Google's 64-character limit, are
+	 * rejected (''), never altered: a changed code would silently stop matching the store.
 	 */
 	function xfw_sanitize_store_code( $raw ): string {
-		$code = trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/u', '', xfw_scrub_utf8( (string) $raw ) ) );
-		if ( '' === $code || mb_strlen( $code, 'UTF-8' ) > 64 ) {
+		$raw  = (string) $raw;
+		$code = trim( xfw_scrub_utf8( $raw ) );
+		// Invalid UTF-8, embedded control characters or > 64 characters: reject instead of silently changing the code.
+		if ( '' === $code || $code !== trim( $raw ) || preg_match( '/[\x00-\x1F\x7F]/u', $code ) || mb_strlen( $code, 'UTF-8' ) > 64 ) {
 			return '';
 		}
 		return $code;

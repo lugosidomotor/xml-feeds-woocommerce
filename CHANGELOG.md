@@ -16,8 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - offers that drop out (sold, removed, category or store code changed, channel switched off or incomplete, empty catalogue) are reported as explicit `out_of_stock` records for 14 days instead of just disappearing (Google documents `out_of_stock`, not what an empty file does);
     - an all-sold result is still published (no "keep the previous file" rule, no `>70%` drop guard);
     - any change to the local settings withdraws the published stock immediately, and a run whose snapshot no longer matches the saved store code/categories does not publish (checked again right before the atomic rename);
-    - a failed withdrawal is logged and shown in the feed table instead of being reported as success.
-  - The store code is validated as typed (not passed through `sanitize_text_field()`, no silent `maxlength` truncation) and an invalid code is reported.
+    - publication and withdrawal are serialised by a short database mutex, settings and the published-offer list are read straight from the database, and the list write is verified;
+    - a failed withdrawal (or an unreadable offer list) is logged and shown instead of being reported as success.
+  - The store code is validated as typed (not passed through `sanitize_text_field()`, no silent `maxlength` truncation); codes with control characters, invalid UTF-8 or more than 64 characters are rejected and reported, never altered.
   - Feed table row, per-channel stale notice and a warning when the channel is on but the store code or categories are missing.
 
 ## [1.3.0] - 2026-12-10

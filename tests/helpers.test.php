@@ -360,7 +360,10 @@ foreach ( array_keys( xfw_google_taxonomy_labels() ) as $gid ) {
 // ---------------------------------------------------------------------------
 assert_eq( 'STORE-1', xfw_sanitize_store_code( "  STORE-1\t" ), 'store code: surrounding whitespace removed' );
 assert_eq( 'Store-1', xfw_sanitize_store_code( 'Store-1' ), 'store code: case is kept (codes are case-sensitive)' );
-assert_eq( 'AB12', xfw_sanitize_store_code( "A\x00B\x1F12" ), 'store code: control characters removed' );
+assert_eq( '', xfw_sanitize_store_code( "A\x00B\x1F12" ), 'store code: embedded control characters rejected, not stripped' );
+assert_eq( '', xfw_sanitize_store_code( "AB\tCD" ), 'store code: embedded tab rejected' );
+assert_eq( '', xfw_sanitize_store_code( "AB\xC3" ), 'store code: invalid UTF-8 rejected' );
+assert_eq( 'AB CD', xfw_sanitize_store_code( "\nAB CD\r\n" ), 'store code: surrounding line breaks trimmed, inner space kept' );
 assert_eq( '', xfw_sanitize_store_code( str_repeat( 'x', 65 ) ), 'store code: longer than 64 chars is rejected, never truncated' );
 assert_eq( str_repeat( 'é', 64 ), xfw_sanitize_store_code( str_repeat( 'é', 64 ) ), 'store code: 64 multibyte chars accepted' );
 assert_eq( '', xfw_sanitize_store_code( '   ' ), 'store code: blank is empty' );
