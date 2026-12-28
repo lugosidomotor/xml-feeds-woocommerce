@@ -2,8 +2,8 @@
 /**
  * Plugin Name: XML Feeds for WooCommerce
  * Plugin URI: https://github.com/lugosidomotor/xml-feeds-woocommerce
- * Description: Lightweight, zero-dependency XML product feed generator for WooCommerce (Google Merchant Center, Meta/Facebook Catalog with local WebP-to-JPEG cache, and Árukereső).
- * Version: 1.3.0
+ * Description: Lightweight, zero-dependency XML product feed generator for WooCommerce (Google Merchant Center incl. local in-store inventory, Meta/Facebook Catalog with local WebP-to-JPEG cache, and Árukereső).
+ * Version: 1.4.0
  * Author: Dömötör Lugosi
  * Author URI: https://github.com/lugosidomotor
  * Requires at least: 6.0
@@ -24,7 +24,7 @@ require_once __DIR__ . '/includes/helpers.php';
 
 final class XFW_XML_Feeds_Plugin {
 
-	public const VERSION              = '1.3.0';
+	public const VERSION              = '1.4.0';
 	public const BATCH_SIZE           = 50;
 	public const MAX_WEBP_PER_BATCH   = 25;
 	public const MAX_DEFERS_PER_BATCH = 10;
@@ -40,7 +40,10 @@ final class XFW_XML_Feeds_Plugin {
 	public const HOOK_SECOND          = 'xfw_second_start';
 	public const HOOK_BATCH           = 'xfw_run_batch';
 	public const AS_GROUP             = 'xml-feeds-woocommerce';
-	public const CHANNELS             = array( 'google', 'facebook', 'arukereso' );
+	public const CHANNELS             = array( 'google', 'facebook', 'arukereso', 'google_local' );
+	public const LOCAL_PUBLISHED_OPT  = 'xfw_local_published';
+	public const LOCAL_MUTEX_OPT      = 'xfw_local_mutex';
+	public const LOCAL_RETENTION      = 1209600; // 14 days of explicit out_of_stock records for withdrawn in-store offers.
 	public const SKIP_KEYS            = array( 'skipped_stock', 'skipped_price', 'skipped_image', 'skipped_type', 'skipped_fb_webp', 'skipped_error' );
 
 	private static ?self $instance = null;
@@ -101,7 +104,7 @@ final class XFW_XML_Feeds_Plugin {
 	/**
 	 * Configurable plugin settings with clean defaults derived from WooCommerce / WordPress.
 	 */
-	public function get_settings(): array {
+	public function get_settings( ?array $saved_override = null ): array {
 		$site_name = xfw_decode_plain( (string) get_bloginfo( 'name' ) );
 		if ( '' === $site_name ) {
 			$site_name = 'Store';
@@ -138,8 +141,11 @@ final class XFW_XML_Feeds_Plugin {
 			'second_run_enabled'           => false,
 			'second_run_hour'              => 14,
 			'second_run_minute'            => 0,
+			'enable_google_local'          => false,
+			'local_store_code'             => '',
+			'local_category_ids'           => array(),
 		);
-		$saved = get_option( self::SETTINGS_OPT, array() );
+		$saved = null !== $saved_override ? $saved_override : get_option( self::SETTINGS_OPT, array() );
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}
@@ -157,6 +163,9 @@ final class XFW_XML_Feeds_Plugin {
 		if ( ! in_array( $merged['arukereso_category_source'], array( 'auto', 'breadcrumb' ), true ) ) {
 			$merged['arukereso_category_source'] = 'auto';
 		}
+		$merged['enable_google_local'] = ! empty( $merged['enable_google_local'] );
+		$merged['local_store_code']    = xfw_sanitize_store_code( $merged['local_store_code'] );
+		$merged['local_category_ids']  = xfw_sanitize_id_list( $merged['local_category_ids'] );
 		return $merged;
 	}
 
@@ -623,6 +632,8 @@ final class XFW_XML_Feeds_Plugin {
 			'google_cat_id'      => $google_cat_id,
 			'arukereso_category' => '' !== $ak_category ? $ak_category : $breadcrumb,
 			'is_express'         => xfw_slug_matches_express( $all_slugs, $express_keywords ),
+			// In-store (local inventory) category: selecting a parent category also covers its subcategories.
+			'is_local'           => xfw_chains_match_any( $chains, (array) ( $settings['local_category_ids'] ?? array() ) ),
 		);
 	}
 
@@ -1314,7 +1325,17 @@ final class XFW_XML_Feeds_Plugin {
 			$a .= "  </product>\n";
 		}
 
-		return array( 'status' => 'ok', 'google' => $g, 'facebook' => $f, 'arukereso' => $a );
+		// 4) Google local product inventory item (in-store stock at the configured store code). Only offers that passed
+		// every check above are listed, so each ID also exists in the primary product feed.
+		$l = '';
+		if ( xfw_local_feed_ready( $settings ) && ! empty( $cat_info['is_local'] ) && xfw_local_stock_eligible( $is_var, $offer->get_manage_stock() ) ) {
+			$local = xfw_local_availability( $stock_status, (bool) $offer->managing_stock(), $offer->get_stock_quantity() );
+			if ( '' !== $local['availability'] ) {
+				$l = xfw_local_inventory_item( $offer_id, (string) $settings['local_store_code'], $local['availability'], $local['quantity'] );
+			}
+		}
+
+		return array( 'status' => 'ok', 'google' => $g, 'facebook' => $f, 'arukereso' => $a, 'google_local' => $l );
 	}
 
 	private function snapshot_parent_ids(): array {
@@ -1381,7 +1402,7 @@ final class XFW_XML_Feeds_Plugin {
 		}
 
 		$settings = $this->get_settings();
-		if ( empty( $settings['enable_google'] ) && empty( $settings['enable_facebook'] ) && empty( $settings['enable_arukereso'] ) ) {
+		if ( empty( $settings['enable_google'] ) && empty( $settings['enable_facebook'] ) && empty( $settings['enable_arukereso'] ) && ! xfw_local_feed_ready( $settings ) ) {
 			return 'no_channels';
 		}
 
@@ -1395,6 +1416,14 @@ final class XFW_XML_Feeds_Plugin {
 
 		$parent_ids = $this->snapshot_parent_ids();
 		if ( empty( $parent_ids ) ) {
+			// No publishable product at all: nothing can be in the store either.
+			if ( $this->retire_local_feed() ) {
+				$st = get_option( self::STATE_OPT, array() );
+				if ( is_array( $st ) ) {
+					$st['last_items_google_local'] = 0;
+					update_option( self::STATE_OPT, $st, false );
+				}
+			}
 			$this->release_lock( $run_id );
 			return 'failed';
 		}
@@ -1462,6 +1491,7 @@ final class XFW_XML_Feeds_Plugin {
 			'last_items_google'    => (int) ( $prev['last_items_google'] ?? 0 ),
 			'last_items_facebook'  => (int) ( $prev['last_items_facebook'] ?? 0 ),
 			'last_items_arukereso' => (int) ( $prev['last_items_arukereso'] ?? 0 ),
+			'last_items_google_local' => (int) ( $prev['last_items_google_local'] ?? 0 ),
 			'last_channel_errors'  => is_array( $prev['last_channel_errors'] ?? null ) ? $prev['last_channel_errors'] : array(),
 			'last_nightly_date'    => (string) ( $prev['last_nightly_date'] ?? '' ),
 			'last_second_date'     => (string) ( $prev['last_second_date'] ?? '' ),
@@ -1562,6 +1592,7 @@ final class XFW_XML_Feeds_Plugin {
 		$buf_g    = '';
 		$buf_f    = '';
 		$buf_a    = '';
+		$buf_l    = '';
 		$deferred = false;
 
 		foreach ( $parent_ids as $pid ) {
@@ -1598,6 +1629,7 @@ final class XFW_XML_Feeds_Plugin {
 							$buf_g .= $res['google'];
 							$buf_f .= $res['facebook'];
 							$buf_a .= $res['arukereso'];
+							$buf_l .= $res['google_local'];
 						}
 					}
 				} elseif ( $product->is_type( 'simple' ) ) {
@@ -1610,6 +1642,7 @@ final class XFW_XML_Feeds_Plugin {
 						$buf_g .= $res['google'];
 						$buf_f .= $res['facebook'];
 						$buf_a .= $res['arukereso'];
+						$buf_l .= $res['google_local'];
 					}
 				} else {
 					$bstats['skipped_type']++;
@@ -1649,8 +1682,9 @@ final class XFW_XML_Feeds_Plugin {
 		$ok1 = $this->write_file_strict( $run_dir . "/{$tag}.g.xml", $buf_g );
 		$ok2 = $this->write_file_strict( $run_dir . "/{$tag}.f.xml", $buf_f );
 		$ok3 = $this->write_file_strict( $run_dir . "/{$tag}.a.xml", $buf_a );
+		$ok4 = $this->write_file_strict( $run_dir . "/{$tag}.l.xml", $buf_l );
 
-		if ( ! $ok1 || ! $ok2 || ! $ok3 ) {
+		if ( ! $ok1 || ! $ok2 || ! $ok3 || ! $ok4 ) {
 			$this->abort_run( $run_id, $run_dir, "Disk write error on batch {$batch_idx}." );
 			return;
 		}
@@ -1715,6 +1749,11 @@ final class XFW_XML_Feeds_Plugin {
 		$site_url      = xfw_xml_safe( home_url( '/' ) );
 		$now_r         = gmdate( 'D, d M Y H:i:s' ) . ' +0000';
 		$force_drop    = ! empty( $state['force_drop_override'] );
+		// Local inventory is published only when the run snapshot and the CURRENT settings describe the same store and
+		// categories: switching it off or changing the store/categories mid-run must never publish the old inventory.
+		$local_snap    = self::local_config( $settings );
+		$local_on      = $local_snap['ready'] && $local_snap === $this->local_live_config();
+		$local_ids     = array();
 
 		$channels = array(
 			'google'    => array(
@@ -1744,12 +1783,34 @@ final class XFW_XML_Feeds_Plugin {
 				'header'   => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<products>\n",
 				'footer'   => "</products>\n",
 			),
+			// In-store stock must never be overstated: an empty result (everything sold) is published as an empty
+			// feed instead of keeping yesterday's stock, and the >70% drop guard does not apply.
+			'google_local' => array(
+				'enabled'     => $local_on,
+				'ext'         => 'l.xml',
+				'file'        => self::channel_file( 'google_local' ),
+				'tag'         => 'item',
+				'prev_key'    => 'last_items_google_local',
+				'allow_empty' => true,
+				'drop_guard'  => false,
+				'header'      => self::local_feed_header( $site_name, $site_url, $now_r ),
+				'footer'      => "  </channel>\n</rss>\n",
+			),
 		);
 
 		$published_counts = array();
 		$channel_errors   = array();
 		if ( ! empty( $settings['enable_arukereso'] ) && 'HUF' !== strtoupper( $currency ) ) {
 			$channel_errors['arukereso'] = sprintf( 'Skipped: store currency is %s (Árukereső requires HUF).', $currency );
+		}
+		if ( ! empty( $settings['enable_google_local'] ) && ! $local_snap['ready'] ) {
+			$channel_errors['google_local'] = 'Not generated: a valid store code and at least one in-store category are required.';
+		} elseif ( $local_snap['ready'] && ! $local_on ) {
+			$channel_errors['google_local'] = 'Local inventory settings changed during this run; it will be published by the next run.';
+		}
+		if ( ! $local_on && ! $this->retire_local_feed() ) {
+			// Switched off, incomplete or changed: previously listed offers must be withdrawn (out_of_stock).
+			$channel_errors['google_local'] = 'Could not withdraw the published local inventory (disk write failed); it may still list in-store stock.';
 		}
 
 		foreach ( $channels as $ch_key => $ch ) {
@@ -1779,6 +1840,25 @@ final class XFW_XML_Feeds_Plugin {
 					$write_ok = false;
 					break;
 				}
+				if ( 'google_local' === $ch_key && '' !== $content && preg_match_all( '#<g:id>([^<]*)</g:id>#', $content, $m ) ) {
+					foreach ( $m[1] as $raw_id ) {
+						$local_ids[] = html_entity_decode( $raw_id, ENT_QUOTES | ENT_XML1, 'UTF-8' );
+					}
+				}
+			}
+			$local_next = null;
+			if ( $write_ok && 'google_local' === $ch_key ) {
+				$prev_map = $this->local_published_map();
+				if ( null === $prev_map ) {
+					@fclose( $fh );
+					$channel_errors[ $ch_key ] = 'Could not read the list of published in-store offers (database error); previous live feed preserved.';
+					continue;
+				}
+				// Offers listed before but not now are reported out_of_stock (for LOCAL_RETENTION) instead of just vanishing.
+				$local_next = xfw_local_withdrawn( $prev_map, $local_ids, $local_snap['code'], time(), self::LOCAL_RETENTION );
+				if ( '' !== $local_next['xml'] ) {
+					$write_ok = $this->fwrite_all( $fh, $local_next['xml'] );
+				}
 			}
 			if ( $write_ok ) {
 				$write_ok = $this->fwrite_all( $fh, $ch['footer'] );
@@ -1795,15 +1875,43 @@ final class XFW_XML_Feeds_Plugin {
 				$channel_errors[ $ch_key ] = 'XMLReader well-formedness validation failed; previous live feed preserved.';
 				continue;
 			}
-			if ( 0 === $actual_count && ! $force_drop ) {
+			if ( 0 === $actual_count && ! $force_drop && empty( $ch['allow_empty'] ) ) {
 				$channel_errors[ $ch_key ] = 'Empty feed output (0 offers); previous live feed preserved.';
 				continue;
 			}
 
 			// Independent per-channel >70% drop guard (applies when previous successful run had >= 20 items).
 			$prev_count = (int) ( $state[ $ch['prev_key'] ] ?? 0 );
-			if ( $prev_count >= 20 && ! $force_drop && (float) $actual_count < ( (float) $prev_count * 0.30 ) ) {
+			if ( ( $ch['drop_guard'] ?? true ) && $prev_count >= 20 && ! $force_drop && (float) $actual_count < ( (float) $prev_count * 0.30 ) ) {
 				$channel_errors[ $ch_key ] = sprintf( 'Blocked >70%% drop (%d -> %d); previous live feed preserved.', $prev_count, $actual_count );
+				continue;
+			}
+
+			if ( 'google_local' === $ch_key ) {
+				// Final check, publication and map update happen under the same mutex as a withdrawal from a settings
+				// save, so a save can never be overtaken by this run's older inventory.
+				$token = $this->acquire_local_mutex();
+				if ( '' === $token ) {
+					$channel_errors[ $ch_key ] = 'Local inventory is being updated by another request; it will be published by the next run.';
+					continue;
+				}
+				if ( $local_snap !== $this->local_live_config() ) {
+					$channel_errors[ $ch_key ] = 'Local inventory settings changed during this run; it will be published by the next run.';
+					$local_on = false;
+					$this->retire_local_feed( true );
+					$this->release_local_mutex( $token );
+					continue;
+				}
+				if ( ! @rename( $stage_path, $dir . '/' . $ch['file'] ) ) {
+					$this->release_local_mutex( $token );
+					$channel_errors[ $ch_key ] = 'Atomic rename() to live XML path failed.';
+					continue;
+				}
+				if ( null !== $local_next && ! $this->save_local_published_map( $local_next['map'] ) ) {
+					$channel_errors[ $ch_key ] = 'Published, but the list of published in-store offers could not be saved; offers that drop out later may not be reported out_of_stock.';
+				}
+				$this->release_local_mutex( $token );
+				$published_counts[ $ch_key ] = count( array_unique( $local_ids ) ); // In-stock offers; out_of_stock records excluded.
 				continue;
 			}
 
@@ -1830,6 +1938,9 @@ final class XFW_XML_Feeds_Plugin {
 			$fresh['running']             = false;
 			$fresh['updated_at']          = $now;
 			$fresh['last_channel_errors'] = $channel_errors;
+			if ( ! $local_on ) {
+				$fresh['last_items_google_local'] = 0;
+			}
 
 			if ( ! empty( $published_counts ) ) {
 				$fresh['last_finished']       = wp_date( 'Y-m-d H:i:s (T)', $now );
@@ -2037,8 +2148,188 @@ final class XFW_XML_Feeds_Plugin {
 		if ( $ts > 0 ) {
 			return $ts;
 		}
-		$file = $this->feed_dir() . '/' . $ch_key . '.xml';
+		if ( 'google_local' === $ch_key ) {
+			return 0; // New channel: no pre-1.2.0 runs, and a withdrawal rewrite is not a publish.
+		}
+		$file = $this->feed_dir() . '/' . self::channel_file( $ch_key );
 		return file_exists( $file ) ? (int) filemtime( $file ) : 0;
+	}
+
+	/**
+	 * Live file name of a channel (google_local → google-local.xml).
+	 */
+	public static function channel_file( string $ch_key ): string {
+		return 'google_local' === $ch_key ? 'google-local.xml' : $ch_key . '.xml';
+	}
+
+	private static function local_feed_header( string $site_name_xml, string $site_url_xml, string $build_date ): string {
+		return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss xmlns:g=\"http://base.google.com/ns/1.0\" version=\"2.0\">\n  <channel>\n    <title>{$site_name_xml} – Google Local Product Inventory</title>\n    <link>{$site_url_xml}</link>\n    <description>Google Merchant Center local product inventory (in-store stock)</description>\n    <lastBuildDate>{$build_date}</lastBuildDate>\n";
+	}
+
+	/**
+	 * Local inventory configuration that decides what may be published: ready flag, store code, sorted category IDs.
+	 */
+	private static function local_config( array $settings ): array {
+		$cats = xfw_sanitize_id_list( $settings['local_category_ids'] ?? array() );
+		sort( $cats );
+		return array(
+			'ready' => xfw_local_feed_ready( $settings ),
+			'code'  => xfw_sanitize_store_code( $settings['local_store_code'] ?? '' ),
+			'cats'  => $cats,
+		);
+	}
+
+	/**
+	 * The current saved local configuration, read past the per-request option cache so that a save made by another
+	 * request during a long run is seen.
+	 */
+	private function local_live_config(): array {
+		$db_error = false;
+		$saved    = self::read_option_uncached( self::SETTINGS_OPT, $db_error );
+		if ( $db_error ) {
+			return array( 'ready' => false, 'code' => '', 'cats' => array(), 'db_error' => true ); // Never equals a snapshot.
+		}
+		return self::local_config( $this->get_settings( is_array( $saved ) ? $saved : array() ) );
+	}
+
+	/**
+	 * Read an option straight from the database, bypassing the in-request and persistent object caches, so a value
+	 * saved by another request (e.g. WP Admin while `wp action-scheduler run` processes the batches) is seen.
+	 */
+	private static function read_option_uncached( string $name, bool &$db_error = false ) {
+		global $wpdb;
+		$raw      = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name ) );
+		$db_error = '' !== (string) $wpdb->last_error;
+		return null === $raw ? null : maybe_unserialize( $raw );
+	}
+
+	/**
+	 * Store/offer pairs published as in-store stock: store_code => [ offer_id => last listed unix ts ].
+	 */
+	private function local_published_map(): ?array {
+		$db_error = false;
+		$map      = self::read_option_uncached( self::LOCAL_PUBLISHED_OPT, $db_error );
+		if ( $db_error ) {
+			return null; // Unknown: callers must not treat it as "nothing was published".
+		}
+		return is_array( $map ) ? $map : array();
+	}
+
+	/**
+	 * Short-lived mutex (INSERT IGNORE + compare-and-swap takeover after 60 s) serialising local feed publication and
+	 * withdrawal. Waits up to ~10 s. Returns the owner token, or '' when it could not be acquired.
+	 */
+	private function acquire_local_mutex(): string {
+		global $wpdb;
+		$token = time() . '|' . wp_generate_password( 12, false );
+		for ( $i = 0; $i < 50; $i++ ) {
+			$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LOCAL_MUTEX_OPT, $token ) );
+			if ( 1 === (int) $wpdb->rows_affected ) {
+				return $token;
+			}
+			$existing = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", self::LOCAL_MUTEX_OPT ) );
+			if ( '' !== $existing && ( time() - (int) strtok( $existing, '|' ) ) > 60 ) {
+				$token = time() . '|' . wp_generate_password( 12, false );
+				$took  = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $token, self::LOCAL_MUTEX_OPT, $existing ) );
+				if ( 1 === (int) $took ) {
+					return $token;
+				}
+			}
+			usleep( 200000 );
+		}
+		return '';
+	}
+
+	private function release_local_mutex( string $token ): void {
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCAL_MUTEX_OPT, $token ) );
+		wp_cache_delete( self::LOCAL_MUTEX_OPT, 'options' );
+	}
+
+	/**
+	 * Withdraw the published local inventory: rewrite the live file with explicit out_of_stock records for every
+	 * store/offer pair listed in the last LOCAL_RETENTION (an empty feed once they expire). Used when the channel is
+	 * switched off, incomplete or changed, or the catalogue is empty. A deleted file (404) would leave Google showing
+	 * the last fetched stock. Returns false when the live file could not be written.
+	 */
+	private function retire_local_feed( bool $mutex_held = false ): bool {
+		$token = '';
+		if ( ! $mutex_held ) {
+			$token = $this->acquire_local_mutex();
+			if ( '' === $token ) {
+				$this->log_local_retire_failure( 'another request holds the local inventory mutex' );
+				return false;
+			}
+		}
+		$ok = $this->retire_local_feed_locked();
+		if ( '' !== $token ) {
+			$this->release_local_mutex( $token );
+		}
+		return $ok;
+	}
+
+	private function retire_local_feed_locked(): bool {
+		$live = $this->feed_dir() . '/' . self::channel_file( 'google_local' );
+		$prev = $this->local_published_map();
+		if ( null === $prev ) {
+			$this->log_local_retire_failure( 'could not read the published offer list (database error)' );
+			return false;
+		}
+		if ( ! file_exists( $live ) && empty( $prev ) ) {
+			return true; // Nothing was ever published.
+		}
+		if ( ! $this->ensure_dirs() ) {
+			$this->log_local_retire_failure( 'feed directory not writable' );
+			return false;
+		}
+		$next = xfw_local_withdrawn( $prev, array(), '', time(), self::LOCAL_RETENTION );
+		$xml  = self::local_feed_header(
+			xfw_xml_safe( xfw_decode_plain( (string) get_bloginfo( 'name' ) ) ),
+			xfw_xml_safe( home_url( '/' ) ),
+			gmdate( 'D, d M Y H:i:s' ) . ' +0000'
+		) . $next['xml'] . "  </channel>\n</rss>\n";
+		if ( ! $this->write_file_strict( $live, $xml ) ) { // Temp file + atomic rename.
+			$this->log_local_retire_failure( 'could not write ' . basename( $live ) );
+			return false;
+		}
+		if ( ! $this->save_local_published_map( $next['map'] ) ) {
+			// The file is withdrawn; the stored list still holds the old pairs, so later withdrawals keep reporting them.
+			$this->log_local_retire_failure( 'withdrawn, but the published offer list could not be updated' );
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Persist the published store/offer map. The option cache is dropped first so update_option() compares against
+	 * the database value (another request may have rewritten it) instead of a stale in-request copy.
+	 */
+	private function save_local_published_map( array $map ): bool {
+		wp_cache_delete( self::LOCAL_PUBLISHED_OPT, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		update_option( self::LOCAL_PUBLISHED_OPT, $map, false );
+		// update_option() returns false both for "unchanged" and for a failed write: verify against the database.
+		$db_error = false;
+		$stored   = self::read_option_uncached( self::LOCAL_PUBLISHED_OPT, $db_error );
+		return ! $db_error && maybe_serialize( is_array( $stored ) ? $stored : array() ) === maybe_serialize( $map );
+	}
+
+	private function log_local_retire_failure( string $why ): void {
+		if ( function_exists( 'wc_get_logger' ) ) {
+			wc_get_logger()->error( 'XML Feeds: could not withdraw the local inventory feed: ' . $why, array( 'source' => self::AS_GROUP ) );
+		}
+	}
+
+	/**
+	 * Number of offers the live local file currently claims as in stock (in_stock / limited_availability), -1 if absent.
+	 */
+	private function local_file_in_stock_count(): int {
+		$live = $this->feed_dir() . '/' . self::channel_file( 'google_local' );
+		if ( ! file_exists( $live ) ) {
+			return -1;
+		}
+		$xml = (string) @file_get_contents( $live );
+		return (int) preg_match_all( '#<g:availability>(?:in_stock|limited_availability)</g:availability>#', $xml );
 	}
 
 	public function render_stale_admin_notice(): void {
@@ -2051,14 +2342,20 @@ final class XFW_XML_Feeds_Plugin {
 		}
 		$settings = $this->get_settings();
 		$url      = admin_url( 'admin.php?page=xml-feeds-woocommerce' );
-		$labels   = array( 'google' => 'Google', 'facebook' => 'Meta', 'arukereso' => 'Árukereső' );
+		$labels   = array( 'google' => 'Google', 'facebook' => 'Meta', 'arukereso' => 'Árukereső', 'google_local' => 'Google local inventory' );
 		$stale    = array();
 		$ever_ran = (int) ( $state['last_finished_ts'] ?? 0 ) > 0;
 		foreach ( self::CHANNELS as $ch_key ) {
 			if ( empty( $settings[ 'enable_' . $ch_key ] ) ) {
 				continue;
 			}
+			if ( 'google_local' === $ch_key && ! xfw_local_feed_ready( $settings ) ) {
+				continue; // Incomplete set-up has its own warning on the plugin page.
+			}
 			$ts = $this->channel_last_ok_ts( $state, $ch_key );
+			if ( 'google_local' === $ch_key && 0 === $ts ) {
+				continue; // Newly switched on: not stale before its first run.
+			}
 			if ( ( $ts > 0 && ( time() - $ts ) > self::STALE_FEED_SECONDS ) || ( 0 === $ts && $ever_ran ) ) {
 				$stale[] = $labels[ $ch_key ];
 			}
@@ -2106,6 +2403,21 @@ final class XFW_XML_Feeds_Plugin {
 		exit;
 	}
 
+	/**
+	 * Keep only IDs of existing product categories.
+	 */
+	private function existing_product_cat_ids( array $ids ): array {
+		return array_values(
+			array_filter(
+				$ids,
+				static function ( int $id ): bool {
+					$term = get_term( $id, 'product_cat' );
+					return $term instanceof WP_Term && ! is_wp_error( $term );
+				}
+			)
+		);
+	}
+
 	private function post_text( string $key, string $default = '', int $max_len = 0 ): string {
 		$val = isset( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $key ] ) ) : $default; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified by callers.
 		return $max_len > 0 ? xfw_decode_plain( $val, $max_len ) : $val;
@@ -2130,6 +2442,13 @@ final class XFW_XML_Feeds_Plugin {
 		if ( ! in_array( $express_mode, self::express_modes(), true ) ) {
 			$express_mode = 'category';
 		}
+
+		// Store codes are case-sensitive identifiers: validate the raw value instead of sanitize_text_field(), which
+		// could alter it (e.g. percent sequences), and report an invalid code instead of silently changing it.
+		$raw_code   = isset( $_POST['local_store_code'] ) && is_scalar( $_POST['local_store_code'] ) ? wp_unslash( (string) $_POST['local_store_code'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- validated by xfw_sanitize_store_code().
+		$local_code = xfw_sanitize_store_code( $raw_code );
+		$code_bad   = '' !== trim( $raw_code ) && '' === $local_code;
+		$local_prev = self::local_config( $this->get_settings() );
 
 		$settings = array(
 			'enable_google'                => ! empty( $_POST['enable_google'] ),
@@ -2163,15 +2482,45 @@ final class XFW_XML_Feeds_Plugin {
 			'second_run_enabled'           => ! empty( $_POST['second_run_enabled'] ),
 			'second_run_hour'              => max( 0, min( 23, (int) ( $_POST['second_run_hour'] ?? 14 ) ) ),
 			'second_run_minute'            => max( 0, min( 59, (int) ( $_POST['second_run_minute'] ?? 0 ) ) ),
+			'enable_google_local'          => ! empty( $_POST['enable_google_local'] ),
+			'local_store_code'             => $local_code,
+			'local_category_ids'           => $this->existing_product_cat_ids( xfw_sanitize_id_list( wp_unslash( $_POST['local_category_ids'] ?? array() ) ) ), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- reduced to existing integer term IDs.
 		);
 		update_option( self::SETTINGS_OPT, $settings, false );
+
+		// Any change to the local inventory set-up (off, incomplete, other store code or categories) withdraws the
+		// published in-store stock right away; the next run publishes the new set.
+		$local_changed = self::local_config( $settings ) !== $local_prev;
+		$withdraw_ok   = true;
+		if ( $local_changed || ! xfw_local_feed_ready( $settings ) ) {
+			$withdraw_ok = $this->retire_local_feed();
+		}
+		if ( $local_changed && $withdraw_ok ) {
+			// The published count and timestamp describe the old set-up: reset them until the next run.
+			$st = get_option( self::STATE_OPT, array() );
+			if ( is_array( $st ) ) {
+				$st['last_items_google_local'] = 0;
+				if ( isset( $st['last_ok_ts'] ) && is_array( $st['last_ok_ts'] ) ) {
+					unset( $st['last_ok_ts']['google_local'] );
+				}
+				update_option( self::STATE_OPT, $st, false );
+			}
+		}
 
 		// Reschedule both daily runs immediately with the updated times.
 		$this->unschedule_hook( self::HOOK_NIGHTLY );
 		$this->unschedule_hook( self::HOOK_SECOND );
 		$this->ensure_nightly_scheduled();
 
-		wp_safe_redirect( admin_url( 'admin.php?page=xml-feeds-woocommerce&xfw_saved=1' ) );
+		$args = array( 'page' => 'xml-feeds-woocommerce', 'xfw_saved' => 1 );
+		if ( ! $withdraw_ok ) {
+			$args['xfw_local_code'] = 'withdraw_failed';
+		} elseif ( $code_bad ) {
+			$args['xfw_local_code'] = 'invalid';
+		} elseif ( $local_changed && xfw_local_feed_ready( $settings ) ) {
+			$args['xfw_local_code'] = 'changed';
+		}
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
 		exit;
 	}
 
@@ -2279,7 +2628,9 @@ final class XFW_XML_Feeds_Plugin {
 			'google'    => array( 'label' => 'Google Merchant Center',  'file' => 'google.xml',    'on' => ! empty( $settings['enable_google'] ),    'cnt' => (int) ( $state['last_items_google'] ?? 0 ) ),
 			'facebook'  => array( 'label' => 'Meta / Facebook Catalog', 'file' => 'facebook.xml',  'on' => ! empty( $settings['enable_facebook'] ),  'cnt' => (int) ( $state['last_items_facebook'] ?? 0 ) ),
 			'arukereso' => array( 'label' => 'Árukereső XML',           'file' => 'arukereso.xml', 'on' => ! empty( $settings['enable_arukereso'] ), 'cnt' => (int) ( $state['last_items_arukereso'] ?? 0 ) ),
+			'google_local' => array( 'label' => 'Google local inventory', 'file' => self::channel_file( 'google_local' ), 'on' => xfw_local_feed_ready( $settings ), 'cnt' => (int) ( $state['last_items_google_local'] ?? 0 ) ),
 		);
+		$local_incomplete = ! empty( $settings['enable_google_local'] ) && ! xfw_local_feed_ready( $settings );
 		?>
 		<div class="wrap">
 			<h1>XML Feeds for WooCommerce <small style="font-weight:400;color:#666;">v<?php echo esc_html( self::VERSION ); ?></small></h1>
@@ -2293,8 +2644,19 @@ final class XFW_XML_Feeds_Plugin {
 			<?php if ( ! empty( $settings['enable_arukereso'] ) && 'HUF' !== $currency ) : ?>
 				<div class="notice notice-warning"><p><strong>Árukereső Currency Notice:</strong> Store currency is <code><?php echo esc_html( $currency ); ?></code>. Árukereső requires <code>HUF</code> and will be skipped automatically.</p></div>
 			<?php endif; ?>
+			<?php if ( $local_incomplete ) : ?>
+				<div class="notice notice-warning"><p><strong>Google local inventory is switched on but not generated:</strong> enter the store code from your Google Business Profile and select at least one in-store category under <em>Settings &rarr; Google Local Inventory</em>.</p></div>
+			<?php endif; ?>
 			<?php if ( $saved ) : ?>
 				<div class="notice notice-success is-dismissible"><p>Settings saved and nightly schedule updated.</p></div>
+			<?php endif; ?>
+			<?php $local_notice = isset( $_GET['xfw_local_code'] ) && is_string( $_GET['xfw_local_code'] ) ? sanitize_key( $_GET['xfw_local_code'] ) : ''; ?>
+			<?php if ( 'withdraw_failed' === $local_notice ) : ?>
+				<div class="notice notice-error"><p><strong>Settings saved, but the published local inventory could not be withdrawn.</strong> The live <code><?php echo esc_html( self::channel_file( 'google_local' ) ); ?></code> may still list in-store stock — see WooCommerce &rarr; Status &rarr; Logs (source <code><?php echo esc_html( self::AS_GROUP ); ?></code>) and save again.</p></div>
+			<?php elseif ( 'invalid' === $local_notice ) : ?>
+				<div class="notice notice-error"><p><strong>Store code not saved:</strong> it must be 1–64 characters (no control characters), exactly as in your Google Business Profile.</p></div>
+			<?php elseif ( 'changed' === $local_notice ) : ?>
+				<div class="notice notice-info is-dismissible"><p>Local inventory settings changed: the published in-store stock was withdrawn (reported <code>out_of_stock</code>). Click <strong>Generate Feeds Now</strong> to publish the new set, or wait for the next scheduled run.</p></div>
 			<?php endif; ?>
 			<?php if ( 'started' === $status ) : ?>
 				<div class="notice notice-success is-dismissible"><p>Batch feed generation started (50 parent products/batch). Refresh in 1–3 minutes to see updated XML files.</p></div>
@@ -2387,9 +2749,21 @@ final class XFW_XML_Feeds_Plugin {
 							?>
 							<tr>
 								<td><strong><?php echo esc_html( $info['label'] ); ?></strong></td>
-								<td><?php echo $info['on'] ? 'Yes' : ( $exists ? '<span style="color:#b45309;">No (stale XML on disk)</span>' : 'No' ); ?></td>
+								<?php if ( 'google_local' === $ch_key && ! $info['on'] ) : ?>
+									<?php $claims = $this->local_file_in_stock_count(); ?>
+									<td>
+										<?php echo $local_incomplete ? '<span style="color:#b45309;">Not configured</span>' : 'No'; ?>
+										<?php if ( $claims > 0 ) : ?>
+											<br /><span style="color:#b91c1c;font-weight:600;">Live file still lists <?php echo (int) $claims; ?> in-store offers — withdrawal failed, see WooCommerce &rarr; Status &rarr; Logs</span>
+										<?php elseif ( 0 === $claims ) : ?>
+											<br /><span style="color:#555;">(withdrawn)</span>
+										<?php endif; ?>
+									</td>
+								<?php else : ?>
+									<td><?php echo $info['on'] ? 'Yes' : ( $exists ? '<span style="color:#b45309;">No (stale XML on disk)</span>' : 'No' ); ?></td>
+								<?php endif; ?>
 								<td><a href="<?php echo esc_url( $furl ); ?>" target="_blank" rel="noopener"><code><?php echo esc_html( $furl ); ?></code></a></td>
-								<td><?php echo $info['cnt'] > 0 ? (int) $info['cnt'] : '-'; ?></td>
+								<td><?php echo ( $info['cnt'] > 0 || ( 'google_local' === $ch_key && $info['on'] && $this->channel_last_ok_ts( $state, $ch_key ) > 0 ) ) ? (int) $info['cnt'] : '-'; ?></td>
 								<td><?php echo $exists ? esc_html( size_format( (int) filesize( $fpath ) ) ) : '<em>Not generated yet</em>'; ?></td>
 								<?php $ok_ts = $this->channel_last_ok_ts( $state, $ch_key ); ?>
 								<td<?php echo ( $info['on'] && $ok_ts > 0 && ( time() - $ok_ts ) > self::STALE_FEED_SECONDS ) ? ' style="color:#b91c1c;font-weight:600;"' : ''; ?>><?php echo $ok_ts > 0 ? esc_html( wp_date( 'Y-m-d H:i:s', $ok_ts ) ) : '-'; ?></td>
@@ -2501,6 +2875,24 @@ final class XFW_XML_Feeds_Plugin {
 								<p class="description">Drives Árukereső <code>delivery_time</code> and <code>custom_label_3</code>. Category mode marks every variation of an express product as express; stock mode only marks offers with managed stock on hand.</p>
 								<label for="xfw_express_slugs">Express category slug keywords:</label>
 								<input type="text" id="xfw_express_slugs" name="express_slugs" class="regular-text" value="<?php echo esc_attr( (string) $settings['express_slugs'] ); ?>" /> <span class="description">Comma-separated slug tokens (e.g. <code>azonnal,expressz,raktar</code>). Negated slugs like <code>raktaron-kivul</code> are automatically ignored.</span>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row">Google Local Inventory</th>
+							<td>
+								<?php $local_selected = array_flip( (array) $settings['local_category_ids'] ); ?>
+								<label><input type="checkbox" name="enable_google_local" value="1" <?php checked( ! empty( $settings['enable_google_local'] ) ); ?> /> Generate <code><?php echo esc_html( self::channel_file( 'google_local' ) ); ?></code> (in-store stock for one store)</label>
+								<p style="margin:8px 0 4px;"><label for="xfw_local_store_code">Store code:</label>
+								<input type="text" id="xfw_local_store_code" name="local_store_code" class="regular-text" style="width:220px;" value="<?php echo esc_attr( (string) $settings['local_store_code'] ); ?>" />
+								<span class="description">Exactly as set in your Google Business Profile (case-sensitive, max 64 characters; Merchant Center &rarr; Settings &rarr; Business info &rarr; Stores).</span></p>
+								<label for="xfw_local_cats">In-store categories (subcategories included):</label><br />
+								<select id="xfw_local_cats" name="local_category_ids[]" multiple size="8" style="min-width:420px;max-width:100%;">
+									<?php foreach ( $this->product_category_tree() as $row ) : ?>
+										<?php $tid = (int) $row['term']->term_id; ?>
+										<option value="<?php echo (int) $tid; ?>" title="<?php echo esc_attr( $row['path'] ); ?>" <?php selected( isset( $local_selected[ $tid ] ) ); ?>><?php echo esc_html( str_repeat( '— ', (int) $row['depth'] ) . xfw_decode_plain( $row['term']->name ) . ' (' . (int) $row['term']->count . ')' ); ?></option>
+									<?php endforeach; ?>
+								</select>
+								<p class="description">Lists every in-stock offer of these categories for the store code, with <code>g:quantity</code> when stock is managed (1–2 = <code>limited_availability</code>; 0 or unknown = not listed). Variations are listed only when they manage their own stock. Prices come from the primary Google feed. Offers that drop out (sold, removed, setting changed or switched off) are reported <code>out_of_stock</code> for 14 days instead of keeping stale stock. Add the URL in Merchant Center as a <em>local product inventory</em> data source; to stop for good, switch this off, wait for one Merchant Center fetch of the <code>out_of_stock</code> records, then remove the data source.</p>
 							</td>
 						</tr>
 						<tr>

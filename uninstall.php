@@ -16,7 +16,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-foreach ( array( 'xfw_settings', 'xfw_category_map', 'xfw_run_state', 'xfw_run_lock' ) as $xfw_opt ) {
+foreach ( array( 'xfw_settings', 'xfw_category_map', 'xfw_run_state', 'xfw_run_lock', 'xfw_local_published', 'xfw_local_mutex' ) as $xfw_opt ) {
 	delete_option( $xfw_opt );
 }
 

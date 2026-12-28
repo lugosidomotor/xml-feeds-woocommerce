@@ -251,8 +251,8 @@ assert_eq( 'Hello world Go', xfw_clean_text( '[ux_banner height="300px"]Hello[/u
 assert_eq( 'Kép leírás', xfw_clean_text( '[caption id="attachment_1" align="alignnone"]Kép leírás[/caption]' ), 'WordPress caption shortcode stripped' );
 
 assert_eq(
-	'https://artpresident.hu/wp-content/uploads/2026/01/foo.webp',
-	xfw_strip_cdn_image_url( 'https://mlcuaxlwduny.i.optimole.com/cb:J-fU~573ef/w:1000/h:981/q:90/f:best/https://artpresident.hu/wp-content/uploads/2026/01/foo.webp' ),
+	'https://shop.example.com/wp-content/uploads/2026/01/foo.webp',
+	xfw_strip_cdn_image_url( 'https://abcd1234wxyz.i.optimole.com/cb:Ab-C~12ab3/w:1000/h:981/q:90/f:best/https://shop.example.com/wp-content/uploads/2026/01/foo.webp' ),
 	'Optimole URL unwrapped to origin'
 );
 assert_eq( 'https://example.com/wp-content/uploads/a.jpg', xfw_strip_cdn_image_url( 'https://i2.wp.com/example.com/wp-content/uploads/a.jpg?resize=800%2C600&ssl=1' ), 'Jetpack Photon URL unwrapped to origin' );
@@ -353,6 +353,100 @@ foreach ( array_keys( xfw_google_taxonomy_labels() ) as $gid ) {
 	if ( '' !== $ak && ! in_array( $ak, $akp, true ) ) {
 		assert_eq( true, false, "Árukereső default for {$gid} is not in the official path table: {$ak}" );
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Google local product inventory (google-local.xml)
+// ---------------------------------------------------------------------------
+assert_eq( 'STORE-1', xfw_sanitize_store_code( "  STORE-1\t" ), 'store code: surrounding whitespace removed' );
+assert_eq( 'Store-1', xfw_sanitize_store_code( 'Store-1' ), 'store code: case is kept (codes are case-sensitive)' );
+assert_eq( '', xfw_sanitize_store_code( "A\x00B\x1F12" ), 'store code: embedded control characters rejected, not stripped' );
+assert_eq( '', xfw_sanitize_store_code( "AB\tCD" ), 'store code: embedded tab rejected' );
+assert_eq( '', xfw_sanitize_store_code( "AB\xC3" ), 'store code: invalid UTF-8 rejected' );
+assert_eq( 'AB CD', xfw_sanitize_store_code( "\nAB CD\r\n" ), 'store code: surrounding line breaks trimmed, inner space kept' );
+assert_eq( '', xfw_sanitize_store_code( str_repeat( 'x', 65 ) ), 'store code: longer than 64 chars is rejected, never truncated' );
+assert_eq( str_repeat( 'é', 64 ), xfw_sanitize_store_code( str_repeat( 'é', 64 ) ), 'store code: 64 multibyte chars accepted' );
+assert_eq( '', xfw_sanitize_store_code( '   ' ), 'store code: blank is empty' );
+
+assert_eq( array( 12, 5 ), xfw_sanitize_id_list( array( '12', 5, 'x', -3, '0', '12', ' 5 ', array( 7 ) ) ), 'id list: positive unique integers in order, junk dropped' );
+assert_eq( array( 3, 4 ), xfw_sanitize_id_list( '3, 4,,abc' ), 'id list: comma-separated string' );
+assert_eq( array(), xfw_sanitize_id_list( '' ), 'id list: empty string' );
+assert_eq( array(), xfw_sanitize_id_list( null ), 'id list: null' );
+
+$chains = array( 30 => array( 30, 20, 10 ), 40 => array( 40 ) );
+assert_eq( true, xfw_chains_match_any( $chains, array( 10 ) ), 'local category: selected ancestor covers a subcategory' );
+assert_eq( true, xfw_chains_match_any( $chains, array( '40' ) ), 'local category: direct category (string ID)' );
+assert_eq( false, xfw_chains_match_any( $chains, array( 99 ) ), 'local category: unrelated category' );
+assert_eq( false, xfw_chains_match_any( $chains, array() ), 'local category: nothing selected matches nothing' );
+assert_eq( false, xfw_chains_match_any( array(), array( 10 ) ), 'local category: product without categories' );
+
+$ready = array( 'enable_google_local' => true, 'local_store_code' => 'STORE-1', 'local_category_ids' => array( 10 ) );
+assert_eq( true, xfw_local_feed_ready( $ready ), 'local feed ready: enabled + store code + category' );
+assert_eq( false, xfw_local_feed_ready( array_merge( $ready, array( 'enable_google_local' => false ) ) ), 'local feed not ready: switched off' );
+assert_eq( false, xfw_local_feed_ready( array_merge( $ready, array( 'local_store_code' => ' ' ) ) ), 'local feed not ready: no store code' );
+assert_eq( false, xfw_local_feed_ready( array_merge( $ready, array( 'local_store_code' => str_repeat( 'x', 65 ) ) ) ), 'local feed not ready: invalid store code' );
+assert_eq( false, xfw_local_feed_ready( array_merge( $ready, array( 'local_category_ids' => array() ) ) ), 'local feed not ready: no category' );
+assert_eq( false, xfw_local_feed_ready( array() ), 'local feed not ready: defaults' );
+
+assert_eq( array( 'availability' => 'in_stock', 'quantity' => null ), xfw_local_availability( 'instock', false, null ), 'local availability: unmanaged in stock -> in_stock, no quantity' );
+assert_eq( array( 'availability' => 'limited_availability', 'quantity' => 1 ), xfw_local_availability( 'instock', true, 1 ), 'local availability: 1 piece -> limited_availability' );
+assert_eq( array( 'availability' => 'limited_availability', 'quantity' => 2 ), xfw_local_availability( 'instock', true, '2' ), 'local availability: 2 pieces -> limited_availability' );
+assert_eq( array( 'availability' => 'in_stock', 'quantity' => 3 ), xfw_local_availability( 'instock', true, 3 ), 'local availability: 3 pieces -> in_stock' );
+assert_eq( array( 'availability' => 'limited_availability', 'quantity' => 2 ), xfw_local_availability( 'instock', true, 2.7 ), 'local availability: fractional stock rounds down (never overstated)' );
+assert_eq( '', xfw_local_availability( 'instock', true, 0 )['availability'], 'local availability: managed 0 -> not listed' );
+assert_eq( '', xfw_local_availability( 'instock', true, -2 )['availability'], 'local availability: negative stock -> not listed' );
+assert_eq( '', xfw_local_availability( 'onbackorder', true, 5 )['availability'], 'local availability: backorder is not in-store stock' );
+assert_eq( '', xfw_local_availability( 'outofstock', false, null )['availability'], 'local availability: out of stock -> not listed' );
+assert_eq( '', xfw_local_availability( 'instock', true, null )['availability'], 'local availability: managed but unknown quantity -> not listed (fails closed)' );
+assert_eq( '', xfw_local_availability( 'instock', true, 'n/a' )['availability'], 'local availability: managed non-numeric quantity -> not listed' );
+
+assert_eq( true, xfw_local_stock_eligible( false, false ), 'local eligibility: unmanaged simple product (category vouches for it)' );
+assert_eq( true, xfw_local_stock_eligible( false, true ), 'local eligibility: managed simple product' );
+assert_eq( true, xfw_local_stock_eligible( true, true ), 'local eligibility: variation with its own stock' );
+assert_eq( false, xfw_local_stock_eligible( true, 'parent' ), 'local eligibility: variation sharing the parent stock is not listed (would multiply one piece)' );
+assert_eq( false, xfw_local_stock_eligible( true, false ), 'local eligibility: variation without stock management is not listed' );
+
+$now  = 1800000000;
+$day  = 86400;
+$prev = array( 'STORE-1' => array( '11' => $now - $day, '12' => $now - 2 * $day, '13' => $now - 20 * $day ), 'OLD' => array( '11' => $now - $day ) );
+$w    = xfw_local_withdrawn( $prev, array( '11', '14' ), 'STORE-1', $now, 14 * $day );
+assert_eq( 2, $w['withdrawn'], 'withdrawn: still-listed offer kept, expired one forgotten, old store code withdrawn' );
+assert_eq( true, false !== strpos( $w['xml'], "<g:id>12</g:id>\n      <g:store_code>STORE-1</g:store_code>\n      <g:availability>out_of_stock</g:availability>\n      <g:quantity>0</g:quantity>" ), 'withdrawn: dropped offer reported out_of_stock with quantity 0' );
+assert_eq( true, false !== strpos( $w['xml'], "<g:id>11</g:id>\n      <g:store_code>OLD</g:store_code>\n      <g:availability>out_of_stock</g:availability>" ), 'withdrawn: same offer under a previous store code is withdrawn there' );
+assert_eq( false, strpos( $w['xml'], '<g:id>13</g:id>' ), 'withdrawn: offers older than the retention are no longer reported' );
+assert_eq( false, strpos( $w['xml'], "<g:id>11</g:id>\n      <g:store_code>STORE-1</g:store_code>" ), 'withdrawn: an offer listed now is not withdrawn' );
+assert_eq( $now, $w['map']['STORE-1']['11'] ?? null, 'withdrawn map: listed offer refreshed to now' );
+assert_eq( $now, $w['map']['STORE-1']['14'] ?? null, 'withdrawn map: newly listed offer recorded' );
+assert_eq( $now - 2 * $day, $w['map']['STORE-1']['12'] ?? null, 'withdrawn map: withdrawn offer keeps its last-listed time (so it expires)' );
+assert_eq( false, isset( $w['map']['STORE-1']['13'] ), 'withdrawn map: expired offer dropped' );
+$r = xfw_local_withdrawn( $w['map'], array(), '', $now + $day, 14 * $day );
+assert_eq( 4, $r['withdrawn'], 'retire: every recent pair is withdrawn when nothing is listed' );
+assert_eq( 0, xfw_local_withdrawn( $r['map'], array(), '', $now + 30 * $day, 14 * $day )['withdrawn'], 'retire: after the retention nothing is reported (empty feed)' );
+assert_eq( 0, xfw_local_withdrawn( array(), array( '5' ), '', $now, 14 * $day )['withdrawn'] + count( xfw_local_withdrawn( array(), array( '5' ), '', $now, 14 * $day )['map'] ), 'withdrawn: no store code -> nothing listed or recorded' );
+
+assert_eq(
+	"    <item>\n      <g:id>101</g:id>\n      <g:store_code>STORE-1</g:store_code>\n      <g:availability>limited_availability</g:availability>\n      <g:quantity>1</g:quantity>\n    </item>\n",
+	xfw_local_inventory_item( '101', 'STORE-1', 'limited_availability', 1 ),
+	'local item: id, store code, availability and quantity'
+);
+assert_eq(
+	"    <item>\n      <g:id>102</g:id>\n      <g:store_code>A&amp;B</g:store_code>\n      <g:availability>in_stock</g:availability>\n    </item>\n",
+	xfw_local_inventory_item( '102', 'A&B', 'in_stock' ),
+	'local item: no quantity when unknown; store code XML-escaped'
+);
+assert_eq( false, strpos( xfw_local_inventory_item( '103', 'S', 'in_stock', 4 ), 'price' ), 'local item: never carries a price (primary feed price applies)' );
+assert_eq( '', xfw_local_inventory_item( '104', 'S', 'maybe' ), 'local item: invalid availability rejected' );
+assert_eq( '', xfw_local_inventory_item( '', 'S', 'in_stock' ), 'local item: empty id rejected' );
+assert_eq( '', xfw_local_inventory_item( '105', '', 'in_stock' ), 'local item: empty store code rejected' );
+$local_doc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss xmlns:g=\"http://base.google.com/ns/1.0\" version=\"2.0\">\n  <channel>\n"
+	. xfw_local_inventory_item( '106', 'STORE-1', 'in_stock', 7 ) . xfw_local_inventory_item( '107', 'STORE-1', 'in_stock' )
+	. "  </channel>\n</rss>\n";
+$local_xml = simplexml_load_string( $local_doc );
+assert_eq( true, false !== $local_xml, 'local feed document is well-formed XML' );
+if ( false !== $local_xml ) {
+	$g_items = $local_xml->channel->item;
+	assert_eq( 2, count( $g_items ), 'local feed document has 2 items' );
+	assert_eq( '7', (string) $g_items[0]->children( 'http://base.google.com/ns/1.0' )->quantity, 'local feed document: g:quantity parsed in the g: namespace' );
 }
 
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";

@@ -877,6 +877,197 @@ if ( ! function_exists( 'xfw_resolve_express' ) ) {
 	}
 }
 
+if ( ! function_exists( 'xfw_sanitize_store_code' ) ) {
+	/**
+	 * Validate a Google Business Profile store code for the local inventory feed.
+	 * Store codes are case-sensitive and must match the Business Profile exactly, so only surrounding whitespace
+	 * is removed. Codes with control characters or invalid UTF-8, or longer than Google's 64-character limit, are
+	 * rejected (''), never altered: a changed code would silently stop matching the store.
+	 */
+	function xfw_sanitize_store_code( $raw ): string {
+		$raw  = (string) $raw;
+		$code = trim( xfw_scrub_utf8( $raw ) );
+		// Invalid UTF-8, embedded control characters or > 64 characters: reject instead of silently changing the code.
+		if ( '' === $code || $code !== trim( $raw ) || preg_match( '/[\x00-\x1F\x7F]/u', $code ) || mb_strlen( $code, 'UTF-8' ) > 64 ) {
+			return '';
+		}
+		return $code;
+	}
+}
+
+if ( ! function_exists( 'xfw_sanitize_id_list' ) ) {
+	/**
+	 * Positive, unique integer IDs from an array or a comma-separated string (order kept, junk dropped).
+	 */
+	function xfw_sanitize_id_list( $raw ): array {
+		if ( ! is_array( $raw ) ) {
+			$raw = '' === trim( (string) $raw ) ? array() : explode( ',', (string) $raw );
+		}
+		$out = array();
+		foreach ( $raw as $v ) {
+			if ( is_scalar( $v ) && preg_match( '/^\s*\d+\s*$/', (string) $v ) ) {
+				$id = (int) $v;
+				if ( $id > 0 ) {
+					$out[ $id ] = $id;
+				}
+			}
+		}
+		return array_values( $out );
+	}
+}
+
+if ( ! function_exists( 'xfw_chains_match_any' ) ) {
+	/**
+	 * Whether any category chain (a term ID followed by its ancestors) contains one of the selected term IDs,
+	 * so selecting a parent category also covers its subcategories.
+	 */
+	function xfw_chains_match_any( array $chains, array $selected_ids ): bool {
+		$selected = array_flip( xfw_sanitize_id_list( $selected_ids ) );
+		if ( empty( $selected ) ) {
+			return false;
+		}
+		foreach ( $chains as $chain ) {
+			foreach ( (array) $chain as $tid ) {
+				if ( isset( $selected[ (int) $tid ] ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+}
+
+if ( ! function_exists( 'xfw_local_feed_ready' ) ) {
+	/**
+	 * The local inventory feed is generated only when it is switched on AND has a valid store code AND
+	 * at least one in-store category; anything less could claim stock for the wrong store or for nothing.
+	 */
+	function xfw_local_feed_ready( array $settings ): bool {
+		return ! empty( $settings['enable_google_local'] )
+			&& '' !== xfw_sanitize_store_code( $settings['local_store_code'] ?? '' )
+			&& ! empty( xfw_sanitize_id_list( $settings['local_category_ids'] ?? array() ) );
+	}
+}
+
+if ( ! function_exists( 'xfw_local_availability' ) ) {
+	/**
+	 * In-store availability for the local inventory feed, never overstating stock (fails closed).
+	 * Returns availability '' (do not list) unless WooCommerce says "instock". With managed stock the quantity is sent
+	 * and mapped to Google's buckets (1–2 = limited_availability, 3+ = in_stock); a quantity of 0 or less, or an
+	 * unknown quantity, is not listed. Without managed stock (the in-store category vouches for the item): in_stock,
+	 * no quantity.
+	 *
+	 * @return array{availability: string, quantity: ?int}
+	 */
+	function xfw_local_availability( string $stock_status, bool $manages_stock, $stock_qty ): array {
+		$none = array( 'availability' => '', 'quantity' => null );
+		if ( 'instock' !== $stock_status ) {
+			return $none;
+		}
+		if ( $manages_stock ) {
+			if ( null === $stock_qty || ! is_numeric( $stock_qty ) ) {
+				return $none;
+			}
+			$qty = (int) floor( (float) $stock_qty );
+			if ( $qty <= 0 ) {
+				return $none;
+			}
+			return array( 'availability' => $qty < 3 ? 'limited_availability' : 'in_stock', 'quantity' => $qty );
+		}
+		return array( 'availability' => 'in_stock', 'quantity' => null );
+	}
+}
+
+if ( ! function_exists( 'xfw_local_stock_eligible' ) ) {
+	/**
+	 * Whether an offer's stock can be attributed to it alone. A variation is listed in the store only when it manages
+	 * its OWN stock ($manage_stock === true): with stock managed by the parent ('parent') or not managed at all,
+	 * every colour/size variation would claim the same physical piece. Simple products are always eligible.
+	 *
+	 * @param bool|string $manage_stock WC_Product::get_manage_stock() — true, false or 'parent' for variations.
+	 */
+	function xfw_local_stock_eligible( bool $is_variation, $manage_stock ): bool {
+		return ! $is_variation || true === $manage_stock;
+	}
+}
+
+if ( ! function_exists( 'xfw_local_withdrawn' ) ) {
+	/**
+	 * Explicit out_of_stock records for store/offer pairs that were listed before but are not listed now.
+	 * Google documents out_of_stock for local inventory but not what an empty file does, so withdrawn offers are
+	 * reported as out_of_stock for $retention_seconds after they were last listed, then forgotten.
+	 *
+	 * @param array  $prev        Previous map: store_code => [ offer_id => last_listed_unix_ts ].
+	 * @param array  $current_ids Offer IDs listed in stock now (for $current_code; ignored when the code is '').
+	 * @return array{xml: string, map: array, withdrawn: int} New map = current pairs (ts = $now) + unexpired withdrawn pairs.
+	 */
+	function xfw_local_withdrawn( array $prev, array $current_ids, string $current_code, int $now, int $retention_seconds ): array {
+		$current_code = xfw_sanitize_store_code( $current_code );
+		$current      = array();
+		if ( '' !== $current_code ) {
+			foreach ( $current_ids as $id ) {
+				$id = trim( (string) $id );
+				if ( '' !== $id ) {
+					$current[ $id ] = true;
+				}
+			}
+		}
+		$map       = array();
+		$xml       = '';
+		$withdrawn = 0;
+		ksort( $prev, SORT_STRING );
+		foreach ( $prev as $code => $ids ) {
+			$code = xfw_sanitize_store_code( (string) $code );
+			if ( '' === $code || ! is_array( $ids ) ) {
+				continue;
+			}
+			ksort( $ids, SORT_STRING );
+			foreach ( $ids as $id => $ts ) {
+				$id = trim( (string) $id );
+				$ts = (int) $ts;
+				if ( '' === $id || ( $code === $current_code && isset( $current[ $id ] ) ) ) {
+					continue;
+				}
+				if ( $ts <= 0 || ( $now - $ts ) > $retention_seconds ) {
+					continue; // Expired: stop reporting it.
+				}
+				$item = xfw_local_inventory_item( $id, $code, 'out_of_stock', 0 );
+				if ( '' !== $item ) {
+					$xml .= $item;
+					$withdrawn++;
+					$map[ $code ][ $id ] = $ts;
+				}
+			}
+		}
+		foreach ( array_keys( $current ) as $id ) {
+			$map[ $current_code ][ (string) $id ] = $now;
+		}
+		return array( 'xml' => $xml, 'map' => $map, 'withdrawn' => $withdrawn );
+	}
+}
+
+if ( ! function_exists( 'xfw_local_inventory_item' ) ) {
+	/**
+	 * One <item> of a Google local product inventory feed (RSS 2.0 + g: namespace).
+	 * The ID must equal the primary feed's g:id; price is deliberately omitted so the primary feed's price applies.
+	 */
+	function xfw_local_inventory_item( string $id, string $store_code, string $availability, ?int $quantity = null ): string {
+		$store_code = xfw_sanitize_store_code( $store_code );
+		if ( '' === trim( $id ) || '' === $store_code || ! in_array( $availability, array( 'in_stock', 'limited_availability', 'on_display_to_order', 'out_of_stock' ), true ) ) {
+			return '';
+		}
+		$x  = "    <item>\n";
+		$x .= '      <g:id>' . xfw_xml_safe( $id ) . "</g:id>\n";
+		$x .= '      <g:store_code>' . xfw_xml_safe( $store_code ) . "</g:store_code>\n";
+		$x .= '      <g:availability>' . $availability . "</g:availability>\n";
+		if ( null !== $quantity && $quantity >= 0 ) {
+			$x .= '      <g:quantity>' . (int) $quantity . "</g:quantity>\n";
+		}
+		$x .= "    </item>\n";
+		return $x;
+	}
+}
+
 if ( ! function_exists( 'xfw_pick_label_category' ) ) {
 	/**
 	 * Pick the category name used for custom_label_0: the given depth (1 = top level, 2 = second level…)

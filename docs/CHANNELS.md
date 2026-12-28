@@ -1,6 +1,6 @@
 # Channel Specifications, Cron & CDN Caching Guide
 
-This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce v1.3.0**, how the bounded local WebP-to-JPEG cache operates, how to run Action Scheduler via OS cron, and how to configure Cloudflare caching.
+This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce v1.4.0**, how the bounded local WebP-to-JPEG cache operates, how to run Action Scheduler via OS cron, and how to configure Cloudflare caching.
 
 ---
 
@@ -81,7 +81,31 @@ This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce
 
 ---
 
-## 4. Category Mapping, Scheduling & Recovery
+## 4. Google Local Product Inventory (`google-local.xml`, optional)
+
+- **URL:** `https://yourstore.com/wp-content/uploads/xml-feeds/google-local.xml`
+- **Format:** RSS 2.0 with `xmlns:g="http://base.google.com/ns/1.0"`, one `<item>` per offer and store.
+- **Purpose:** in-store stock for **one** Google Business Profile store (free local listings, "in stock nearby" on Search and Maps). Off by default.
+- **Setup:** Settings → **Google Local Inventory**: switch it on, enter the store code exactly as in the Business Profile (case-sensitive, max 64 characters; Merchant Center → Settings → Business info → Stores) and select the in-store categories (subcategories are included). Then add the feed URL in Merchant Center as a **local product inventory** data source with a daily fetch after the nightly run. The Business Profile must be linked to Merchant Center.
+
+| Field | Exact Plugin Behavior |
+| :--- | :--- |
+| `<g:id>` | Same ID as the primary Google feed (product or variation ID) |
+| `<g:store_code>` | The configured store code |
+| `<g:availability>` | `in_stock`; `limited_availability` when managed stock is 1–2; `out_of_stock` for withdrawn offers (see below) |
+| `<g:quantity>` | Managed stock quantity (rounded down); `0` on withdrawn offers; omitted when stock is not managed |
+| price | Not emitted: Google uses the primary feed's price, so the two cannot disagree |
+
+Rules:
+- Only offers that pass every primary-feed check (in stock and purchasable, price, image, published, not hidden) **and** belong to an in-store category are listed. Backorder and out-of-stock offers, managed stock of 0 or less and managed stock with an unknown quantity are never listed. **Variations** are listed only when they manage their own stock: with stock shared by the parent (or unmanaged) every colour/size would claim the same physical piece.
+- **Withdrawn offers:** a store/offer pair that was listed before but is not listed now (sold, removed, category or store code changed) is written as `out_of_stock` with `g:quantity` 0 for 14 days after it was last listed, then forgotten. The list of published pairs is kept in the `xfw_local_published` option.
+- **Never overstates in-store stock:** an all-sold result is still published (no "previous feed preserved", no `>70%` drop guard). Switching the channel off, leaving it incomplete (no valid store code or no category), changing its store code or categories, or an empty catalogue rewrites the live file with `out_of_stock` records for the recent pairs (an empty feed once they expire). A run whose settings snapshot no longer matches the saved store code/categories does not publish; this is checked again right before the atomic rename. A deleted file (404) would leave Google showing the last fetched stock, so the file is never deleted. Publication and withdrawal are serialised by a short database mutex (`xfw_local_mutex`); a failed withdrawal is logged and shown in the feed table and after saving the settings.
+- **To stop for good:** switch the channel off, let Merchant Center fetch the `out_of_stock` records once, then remove the local inventory data source in Merchant Center.
+- The products that are not in the local feed keep Merchant Center's "missing local inventory data" note for local surfaces only; online ads and free listings are unaffected.
+
+---
+
+## 5. Category Mapping, Scheduling & Recovery
 
 - **Category Mapping** (WooCommerce → XML Feeds → Category Mapping): per shop category a Google taxonomy ID, an Árukereső category and a **Never primary** flag. Empty subcategories inherit from their parent; placeholders show the inherited or automatically detected ID. The table is snapshotted into each run's manifest. If PHP `max_input_vars` truncates the form, nothing is saved and an error is shown.
 - **Second daily run:** optional extra run (e.g. `14:00`) so Árukereső's daily 16:00 download sees same-day prices and stock.
@@ -92,7 +116,7 @@ This guide documents the exact XML fields emitted by **XML Feeds for WooCommerce
 
 ---
 
-## 5. Reliable Nightly Automation (System Cron)
+## 6. Reliable Nightly Automation (System Cron)
 
 Configure a 5-minute OS cron job on your server so Action Scheduler batches execute reliably overnight even with zero storefront traffic:
 
@@ -106,7 +130,7 @@ Configure a 5-minute OS cron job on your server so Action Scheduler batches exec
 
 ---
 
-## 6. Cloudflare Cache Rule
+## 7. Cloudflare Cache Rule
 
 Add a Cache Rule in **Cloudflare Dashboard → Caching → Cache Rules** so crawlers never receive yesterday's cached XML:
 

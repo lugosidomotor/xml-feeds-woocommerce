@@ -6,7 +6,7 @@ Tested up to: 6.7
 Requires PHP: 8.0
 WC requires at least: 7.0
 WC tested up to: 11.3
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -21,6 +21,7 @@ Zero-dependency WooCommerce XML feed generator for Google Merchant Center, Meta 
 ### Supported Channels
 * **Google Merchant Center** (`uploads/xml-feeds/google.xml`) — RSS 2.0 + `g:` namespace, official Google Product Taxonomy numeric IDs, GS1 Mod-10 GTIN validation + `identifier_exists` fallback, gross regular & sale prices with `sale_price_effective_date`, variation `item_group_id`, physical dimensions (`product_length/width/height/weight`), up to 10 gallery images, and `custom_label_0..3`.
 * **Meta / Facebook Catalog** (`uploads/xml-feeds/facebook.xml`) — RSS 2.0 + `g:` namespace with bounded local **WebP → JPEG** caching (`uploads/xml-feeds/jpg/`) and negative `.fail` markers so Meta's crawler receives reliable JPEG images without batch stalls.
+* **Google local product inventory** (`uploads/xml-feeds/google-local.xml`, optional) — in-store stock of selected categories for one Google Business Profile store code (`g:id`, `g:store_code`, `g:availability`, `g:quantity`), for free local listings on Search and Maps.
 * **Árukereső** (`uploads/xml-feeds/arukereso.xml`, HUF stores) — Native `<products><product>` schema (`identifier`, `manufacturer`, `name`, `category`, `product_url`, `price`, `net_price`, `description`, `image_url`, `image_url_2/3`, `delivery_time`, `delivery_cost=Free`, `ean_code`, optional `ProductNumber`, and `<attributes>`).
 
 ### Engineering Guarantees
@@ -40,6 +41,9 @@ Zero-dependency WooCommerce XML feed generator for Google Merchant Center, Meta 
 6. Copy the generated static XML URLs into Google Merchant Center, Meta Commerce Manager, and Árukereső.
 
 == Changelog ==
+
+= 1.4.0 =
+* Optional Google local product inventory feed (`google-local.xml`): in-store stock of selected categories for one Business Profile store code, with quantity buckets, no price (primary feed price applies), own-stock-only variations, and 14 days of explicit `out_of_stock` records for offers that drop out or when the channel is switched off or changed.
 
 = 1.3.0 =
 * Default Árukereső categories: `<category>` now uses official Árukereső category paths (from Árukereső's official category tree) derived from the detected product type, e.g. Bútor, lakberendezés > Konyhabútorok, étkezőbútorok > Étkezőszék; Category Mapping still overrides. Setting to keep the shop breadcrumb instead.
